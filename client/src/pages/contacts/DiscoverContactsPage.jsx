@@ -4,6 +4,7 @@ import { ArrowLeft, Plus, Radar, Users, Link2 } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Button, Card, CardHeader, EmptyState } from '../../components/ui/index.jsx';
 import ContactFormModal from '../../components/shared/ContactFormModal.jsx';
+import ComposeModal from '../../components/shared/ComposeModal.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
 import { jobsApi } from '../../api/jobs.js';
@@ -21,6 +22,7 @@ export default function DiscoverContactsPage() {
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [composing, setComposing] = useState(null);
   const setContacts = (contacts) => state.setData((d) => ({ ...d, contacts }));
 
   async function run() {
@@ -81,7 +83,7 @@ export default function DiscoverContactsPage() {
                 ) : (
                   <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
                     {contacts.linked.map((c) => (
-                      <ContactRow key={c.id} contact={c} onReview={review} onUnlink={unlink} />
+                      <ContactRow key={c.id} contact={c} onReview={review} onUnlink={unlink} onCompose={setComposing} />
                     ))}
                   </ul>
                 )}
@@ -156,6 +158,7 @@ export default function DiscoverContactsPage() {
               )}
             </div>
           </div>
+          <ComposeModal open={!!composing} onClose={() => setComposing(null)} job={job} contact={composing} />
           <ContactFormModal open={adding} onClose={() => setAdding(false)} companyId={job.company_id} jobId={job.id} onSaved={async () => setContacts(await contactsApi.forJob(jobId))} />
         </>
       )}

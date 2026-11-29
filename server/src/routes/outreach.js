@@ -1,0 +1,49 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { validate } from '../middleware/validate.js';
+import { idParam, optStr } from '../schemas/common.js';
+import { CHANNELS, MESSAGE_TYPES, OUTREACH_STATUSES } from '../db/enums.js';
+import { TONES } from '../ai/prompts/outreach.js';
+import { outreachService } from '../services/outreach/outreachService.js';
+
+const router = Router();
+const listQuery = z.object({
+  status: z.enum(OUTREACH_STATUSES).optional(),
+  channel: z.enum(CHANNELS).optional(),
+  job_id: z.coerce.number().int().positive().optional(),
+  contact_id: z.coerce.number().int().positive().optional(),
+  company_id: z.coerce.number().int().positive().optional(),
+  search: optStr(200),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+const generateSchema = z.object({
+  job_id: z.number().int().positive(),
+  contact_id: z.number().int().positive(),
+  channel: z.enum(CHANNELS),
+  message_type: z.enum(MESSAGE_TYPES.filter((t) => t !== 'followup')),
+  tone: z.enum(TONES).default('professional'),
+  instructions: optStr(500),
+});
+
+router.get('/', validate({ query: listQuery }), async (req, res) => res.json(await outreachService.list(req.valid.query)));
+router.post('/generate', validate({ body: generateSchema }), async (req, res) => res.status(201).json(await outreachService.generate(req.valid.body)));
+router.get('/:id', validate({ params: idParam }), async (req, res) => res.json(await outreachService.get(req.valid.params.id)));
+router.post('/:id/regenerate', validate({ params: idParam, body: z.object({ tone: z.enum(TONES).optional(), instructions: optStr(500) }) }), async (req, res) =>
+  res.json(await outreachService.regenerate(req.valid.params.id, req.valid.body))
+);
+router.put('/:id/content', validate({ params: idParam, body: z.object({ subject: optStr(300), body: z.string().trim().min(1).max(10000) }) }), async (req, res) =>
+  res.json(await outreachService.edit(req.valid.params.id, req.valid.body))
+);
+router.post('/:id/versions/:versionId/restore', validate({ params: idParam.extend({ versionId: z.coerce.number().int().positive() }) }), async (req, res) =>
+  res.json(await outreachService.restoreVersion(req.valid.params.id, req.valid.params.versionId))
+);
+router.post('/:id/claims/:claimId/dismiss', validate({ params: idParam.extend({ claimId: z.coerce.number().int().positive() }) }), async (req, res) =>
+  res.json(await outreachService.dismissClaim(req.valid.params.id, req.valid.params.claimId))
+);
+router.post('/:id/approve', validate({ params: idParam }), async (req, res) => res.json(await outreachService.approve(req.valid.params.id)));
+router.delete('/:id', validate({ params: idParam }), async (req, res) => {
+  await outreachService.remove(req.valid.params.id);
+  res.status(204).end();
+});
+export default router;

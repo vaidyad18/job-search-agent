@@ -1,0 +1,179 @@
+import { getDb } from '../../db/connection.js';
+import { outreachRepository } from '../../repositories/outreachRepository.js';
+import { jobRepository } from '../../repositories/jobRepository.js';
+import { contactRepository } from '../../repositories/contactRepository.js';
+import { profileService } from '../profile/profileService.js';
+import { settingsService } from '../settings/settingsService.js';
+import { contactService } from '../contacts/contactService.js';
+import { generateStructured, getAiProvider } from '../../ai/index.js';
+import { OUTREACH_SYSTEM, OUTREACH_PROMPT_VERSION, MESSAGE_SPECS, buildFacts, buildOutreachPrompt, outreachOutput } from '../../ai/prompts/outreach.js';
+import { checkClaims, lintMessage } from './guardrail.js';
+import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
+
+const EDITABLE = ['draft', 'approved'];
+
+async function loadContext(jobId, contactId) {
+  const [job, contact, profile] = await Promise.all([jobRepository.findById(jobId), contactRepository.findById(contactId), profileService.getFull()]);
+  if (!job) throw notFound('Job');
+  if (!contact) throw notFound('Contact');
+  if (contact.company_id !== job.company_id) throw badRequest('Contact does not work at this job’s company');
+  return { job, contact, profile, facts: buildFacts({ profile, job, contact }) };
+}
+
+function runGuardrail(ctx, { subject, body, aiClaims }) {
+  return checkClaims({
+    subject,
+    body,
+    facts: ctx.facts,
+    aiClaims,
+    skillsInProfile: ctx.profile.skills.map((s) => s.name),
+    contextNames: [ctx.job.company_name, ctx.contact.full_name, ctx.profile.basics.full_name || ''],
+  });
+}
+
+async function saveVersion(trx, outreachId, { subject, body, origin, tone, model, claims }) {
+  const versionId = await outreachRepository.addVersion({ outreach_id: outreachId, subject, body, origin, tone, model, prompt_version: origin === 'edit' ? null : OUTREACH_PROMPT_VERSION }, trx);
+  await outreachRepository.addClaims(claims.map((c) => ({ ...c, version_id: versionId })), trx);
+  return versionId;
+}
+
+async function aiGenerate(ctx, { channel, messageType, tone, instructions, previous }) {
+  const settings = await settingsService.get();
+  if (!settings.ai_data_consent) throw new AppError(412, 'Enable "Allow sending profile data to the AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
+  if (!ctx.profile.basics.full_name && !ctx.profile.experiences.length && !ctx.profile.projects.length) {
+    throw badRequest('Your profile is empty. Add your experience or projects first — messages are written only from your profile.', { code: 'PROFILE_EMPTY' });
+  }
+  const out = await generateStructured({
+    purpose: `outreach_${messageType}`,
+    system: OUTREACH_SYSTEM,
+    prompt: buildOutreachPrompt({ facts: ctx.facts, channel, messageType, tone, instructions, previous }),
+    schema: outreachOutput,
+    temperature: 0.7,
+  });
+  let body = out.body.trim();
+  if (settings.signature && channel === 'email' && !body.includes(settings.signature.trim().split('\n')[0])) body = `${body}\n\n${settings.signature.trim()}`;
+  return { subject: channel === 'email' ? out.subject : null, body, aiClaims: out.claims, model: getAiProvider().model };
+}
+
+export const outreachService = {
+  list: (q) => outreachRepository.list(q),
+
+  async get(id) {
+    const o = await outreachRepository.findById(id);
+    if (!o) throw notFound('Outreach');
+    const [versions, events, others, contact] = await Promise.all([
+      outreachRepository.versions(id),
+      outreachRepository.events(id),
+      outreachRepository.otherForContact(o.contact_id, o.job_id),
+      contactRepository.findById(o.contact_id),
+    ]);
+    const claims = o.current_version_id ? await outreachRepository.claims(o.current_version_id) : [];
+    const spec = MESSAGE_SPECS[o.message_type];
+    return {
+      ...o,
+      versions,
+      claims,
+      open_claims: claims.filter((c) => c.status === 'unsupported').length,
+      warnings: lintMessage({ channel: o.channel, messageType: o.message_type, subject: o.subject, body: o.body || '', maxChars: spec?.maxChars, words: spec?.words }),
+      events,
+      other_outreach_to_contact: others,
+      contact_eligibility: contactService.emailEligibility(contact),
+    };
+  },
+
+  /** Create the outreach record for (job, contact, channel) and its first AI draft. */
+  async generate({ job_id, contact_id, channel, message_type, tone, instructions }) {
+    const spec = MESSAGE_SPECS[message_type];
+    if (!spec.channels.includes(channel)) throw badRequest(`${message_type} can't be sent via ${channel}`);
+    const existing = await outreachRepository.findByKey(job_id, contact_id, channel);
+    if (existing) throw conflict(`You already have ${channel} outreach to this contact for this job`, { code: 'DUPLICATE_OUTREACH', details: { outreach_id: existing.id } });
+    const ctx = await loadContext(job_id, contact_id);
+    if (ctx.contact.review_status === 'rejected') throw badRequest('This contact was rejected. Approve it first.');
+    const gen = await aiGenerate(ctx, { channel, messageType: message_type, tone, instructions });
+    const claims = runGuardrail(ctx, gen);
+    const id = await getDb().transaction(async (trx) => {
+      const oid = await outreachRepository.create({ job_id, contact_id, channel, message_type, tone, subject: gen.subject, body: gen.body, status: 'draft' }, trx);
+      const vid = await saveVersion(trx, oid, { ...gen, origin: 'ai', tone, claims });
+      await outreachRepository.update(oid, { current_version_id: vid }, trx);
+      await outreachRepository.addEvent(oid, 'generated', { message_type, tone }, trx);
+      return oid;
+    });
+    return this.get(id);
+  },
+
+  async regenerate(id, { tone, instructions }) {
+    const o = await this.assertEditable(id);
+    const ctx = await loadContext(o.job_id, o.contact_id);
+    const useTone = tone || o.tone;
+    const gen = await aiGenerate(ctx, { channel: o.channel, messageType: o.message_type, tone: useTone, instructions, previous: o.body });
+    const claims = runGuardrail(ctx, gen);
+    await getDb().transaction(async (trx) => {
+      const vid = await saveVersion(trx, id, { ...gen, origin: 'regenerate', tone: useTone, claims });
+      await outreachRepository.update(id, { subject: gen.subject, body: gen.body, tone: useTone, current_version_id: vid, status: 'draft', approved_at: null }, trx);
+      await outreachRepository.addEvent(id, 'regenerated', { tone: useTone, instructions: instructions || null }, trx);
+    });
+    return this.get(id);
+  },
+
+  /** Save a user edit as a new version; the deterministic guardrail runs again on the edited text. */
+  async edit(id, { subject, body }) {
+    const o = await this.assertEditable(id);
+    const ctx = await loadContext(o.job_id, o.contact_id);
+    const newSubject = o.channel === 'email' ? (subject ?? o.subject) : null;
+    const claims = runGuardrail(ctx, { subject: newSubject, body, aiClaims: [] });
+    // Keep dismissals the user already made for identical flags.
+    const prev = o.current_version_id ? await outreachRepository.claims(o.current_version_id) : [];
+    const dismissed = new Set(prev.filter((c) => c.status === 'dismissed').map((c) => c.claim_text));
+    const merged = claims.map((c) => (c.status === 'unsupported' && dismissed.has(c.claim_text) ? { ...c, status: 'dismissed' } : c));
+    await getDb().transaction(async (trx) => {
+      const vid = await saveVersion(trx, id, { subject: newSubject, body, origin: 'edit', tone: o.tone, model: null, claims: merged });
+      await outreachRepository.update(id, { subject: newSubject, body, current_version_id: vid, status: 'draft', approved_at: null }, trx);
+      await outreachRepository.addEvent(id, 'edited', null, trx);
+    });
+    return this.get(id);
+  },
+
+  async restoreVersion(id, versionId) {
+    const v = await outreachRepository.findVersion(versionId);
+    if (!v || v.outreach_id !== id) throw notFound('Version');
+    return this.edit(id, { subject: v.subject, body: v.body });
+  },
+
+  /** User confirms a flagged statement is true. Recorded as an event. */
+  async dismissClaim(id, claimId) {
+    const o = await this.assertEditable(id);
+    const claim = await outreachRepository.findClaim(claimId);
+    if (!claim || claim.version_id !== o.current_version_id) throw notFound('Claim');
+    await outreachRepository.dismissClaim(claimId);
+    await outreachRepository.addEvent(id, 'claim_dismissed', { claim: claim.claim_text });
+    return this.get(id);
+  },
+
+  async approve(id) {
+    const o = await this.assertEditable(id);
+    if (o.status === 'approved') return this.get(id);
+    if (!o.body?.trim()) throw badRequest('Message body is empty');
+    if (o.channel === 'email' && !o.subject?.trim()) throw badRequest('Add a subject before approving');
+    const open = await outreachRepository.openClaimCount(o.current_version_id);
+    if (open) throw new AppError(422, `Resolve ${open} flagged claim${open > 1 ? 's' : ''} first: edit the message or confirm each one is true.`, { code: 'UNSUPPORTED_CLAIMS' });
+    const spec = MESSAGE_SPECS[o.message_type];
+    if (spec.maxChars && o.body.length > spec.maxChars) throw badRequest(`LinkedIn connection notes must be ${spec.maxChars} characters or fewer`);
+    await outreachRepository.update(id, { status: 'approved', approved_at: getDb().fn.now() });
+    await outreachRepository.addEvent(id, 'approved');
+    return this.get(id);
+  },
+
+  async remove(id) {
+    const o = await outreachRepository.findById(id);
+    if (!o) throw notFound('Outreach');
+    if (!EDITABLE.includes(o.status)) throw conflict('Sent outreach is kept for your history and cannot be deleted');
+    await outreachRepository.delete(id);
+  },
+
+  async assertEditable(id) {
+    const o = await outreachRepository.findById(id);
+    if (!o) throw notFound('Outreach');
+    if (!EDITABLE.includes(o.status)) throw conflict(`This message is already ${o.status} and can no longer be edited`);
+    return o;
+  },
+};

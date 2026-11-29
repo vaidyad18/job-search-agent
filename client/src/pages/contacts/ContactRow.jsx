@@ -1,11 +1,11 @@
 import { Link } from 'react-router';
-import { Check, X, Unlink, FileSearch } from 'lucide-react';
+import { Check, X, Unlink, FileSearch, PenLine } from 'lucide-react';
 import { Button } from '../../components/ui/index.jsx';
 import { VerificationBadge, ReviewBadge, ScoreBar, ContactLinks } from '../../components/shared/ContactBits.jsx';
 import { ROLE_LABELS } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 
-export default function ContactRow({ contact: c, onReview, onUnlink, showScores = true }) {
+export default function ContactRow({ contact: c, onReview, onUnlink, onCompose, showScores = true }) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
       <div className="min-w-0 flex-1 space-y-1.5">
@@ -43,6 +43,11 @@ export default function ContactRow({ contact: c, onReview, onUnlink, showScores 
           </div>
         )}
         <div className="flex gap-1">
+          {onCompose && c.review_status !== 'rejected' && (
+            <Button size="sm" icon={PenLine} onClick={() => onCompose(c)}>
+              Write message
+            </Button>
+          )}
           {c.review_status !== 'approved' && (
             <Button size="sm" variant="secondary" icon={Check} onClick={() => onReview(c, 'approved')}>
               Approve

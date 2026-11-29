@@ -13,6 +13,8 @@ import ContactsPage from './pages/contacts/ContactsPage.jsx';
 import ContactDetailPage from './pages/contacts/ContactDetailPage.jsx';
 import CompaniesPage from './pages/companies/CompaniesPage.jsx';
 import CompanyDetailPage from './pages/companies/CompanyDetailPage.jsx';
+import OutreachPage from './pages/outreach/OutreachPage.jsx';
+import OutreachComposerPage from './pages/outreach/OutreachComposerPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
 const soon = (title, milestone, description) => <ComingSoon title={title} milestone={milestone} description={description} />;
@@ -32,8 +34,8 @@ export default function App() {
         <Route path="contacts" element={<ContactsPage />} />
         <Route path="contacts/:contactId" element={<ContactDetailPage />} />
         <Route path="applications" element={<ApplicationsPage />} />
-        <Route path="outreach" element={soon('Outreach History', 5)} />
-        <Route path="outreach/:outreachId" element={soon('Outreach Composer', 5)} />
+        <Route path="outreach" element={<OutreachPage />} />
+        <Route path="outreach/:outreachId" element={<OutreachComposerPage />} />
         <Route path="followups" element={soon('Follow-ups', 7)} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />

@@ -43,3 +43,33 @@ export const ROLE_LABELS = {
   engineer: 'Engineer',
   other: 'Other',
 };
+
+export const OUTREACH_STATUSES = [
+  { value: 'draft', label: 'Draft', tone: 'gray' },
+  { value: 'approved', label: 'Approved', tone: 'indigo' },
+  { value: 'sent', label: 'Sent', tone: 'blue' },
+  { value: 'replied', label: 'Replied', tone: 'green' },
+  { value: 'no_response', label: 'No response', tone: 'amber' },
+  { value: 'unsuccessful', label: 'Unsuccessful', tone: 'red' },
+];
+export const MESSAGE_TYPES = [
+  { value: 'recruiter_outreach', label: 'Recruiter outreach', channels: ['email', 'linkedin'] },
+  { value: 'hiring_manager', label: 'Hiring manager message', channels: ['email', 'linkedin'] },
+  { value: 'referral_request', label: 'Referral request', channels: ['email', 'linkedin'] },
+  { value: 'cold_email', label: 'Cold email', channels: ['email'] },
+  { value: 'linkedin_connection', label: 'LinkedIn connection note', channels: ['linkedin'] },
+  { value: 'linkedin_followup', label: 'LinkedIn follow-up (after connecting)', channels: ['linkedin'] },
+  { value: 'followup', label: 'Follow-up', channels: [] },
+];
+export const TONES = ['professional', 'friendly', 'concise', 'enthusiastic'];
+export const CHANNELS = [
+  { value: 'email', label: 'Email' },
+  { value: 'linkedin', label: 'LinkedIn' },
+];
+/** Suggest a message type from the contact's role. */
+export function suggestType(role, channel) {
+  if (channel === 'linkedin') return 'linkedin_connection';
+  if (['recruiter', 'talent_acquisition'].includes(role)) return 'recruiter_outreach';
+  if (['hiring_manager', 'engineering_manager'].includes(role)) return 'hiring_manager';
+  return 'referral_request';
+}

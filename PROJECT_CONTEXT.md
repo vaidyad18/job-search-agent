@@ -112,7 +112,28 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - Client: Discover Contacts (sources, run summary, ranked list with approve/reject/unlink, link other company contacts, manual add modal), Contacts list, Contact detail (sources with evidence, eligibility, linked jobs, edit/verify), Companies list, Company detail (editable website, LinkedIn, GitHub org).
   - **Never call `getDb()` inside a `db.transaction` callback.** The pool size is 1, so it deadlocks. Pass `trx` through.
   - 48 server tests
-- [ ] **M5 AI Outreach:** provider interface (`gemini`, `mock`), 6 message types, claim guardrail, composer, versions
+- [x] **M5 AI Outreach:**
+  - `ai/prompts/outreach.js`:
+    - `MESSAGE_SPECS` (allowed channels, intent, word or character limits), `TONES`
+    - `buildFacts` produces numbered facts P1.., J1.., C1.. built only from the profile, the job, and the contact's name, title and department
+    - the prompt asks the model to list claims with fact ids; it also has a banned-phrase list
+  - Guardrail (`services/outreach/guardrail.js`, deterministic, re-runs on every version including user edits) flags:
+    - phrases implying a relationship
+    - numbers not found in the profile or job (comma-insensitive; meeting lengths and small counts ignored)
+    - technologies not in the profile
+    - capitalised names not found in any fact
+    - AI claims citing a missing fact id
+  - `lintMessage` gives non-blocking style warnings (banned phrases, length, missing subject).
+  - `outreachService`:
+    - `generate` (needs `ai_data_consent` and a non-empty profile; unique job+contact+channel → 409 `DUPLICATE_OUTREACH`), `regenerate` (tone and instructions, passes the previous draft), `edit` (new version, keeps identical dismissals, approved → draft), `restoreVersion`, `dismissClaim` (logs an event), `approve` (blocked while unsupported claims are open, email needs a subject, LinkedIn note ≤ 300 characters), `remove` (drafts only)
+    - `get` includes versions, current-version claims, warnings, events, `other_outreach_to_contact` and `contact_eligibility`
+  - Routes under `/api/outreach`: list (filters: status, channel, job, contact, company, search, from, to), `POST /generate`, `GET /:id`, `POST /:id/regenerate`, `PUT /:id/content`, `POST /:id/versions/:vid/restore`, `POST /:id/claims/:cid/dismiss`, `POST /:id/approve`, `DELETE /:id`.
+  - Client:
+    - `ComposeModal` (from Discover → Write message; channel, type and tone with role-based defaults)
+    - Outreach Composer (editor, save/approve, regenerate, fact-check panel with "This is true", recipient eligibility, versions with restore, activity)
+    - Outreach list with filters
+    - `SendPanel` placeholder for M6/M7
+  - 56 server tests
 - [ ] **M6 Gmail:** OAuth + PKCE, encrypted token, transactional send with limit and idempotency
 - [ ] **M7 LinkedIn assist + Follow-ups**
 - [ ] **M8 Dashboard:** filters, pipeline, charts
