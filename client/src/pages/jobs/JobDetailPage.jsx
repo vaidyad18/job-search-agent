@@ -1,0 +1,184 @@
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { ArrowLeft, ExternalLink, Pencil, Trash2, Users } from 'lucide-react';
+import PageHeader from '../../components/layout/PageHeader.jsx';
+import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
+import Modal from '../../components/shared/Modal.jsx';
+import JobForm, { jobToForm, formToJob } from '../../components/shared/JobForm.jsx';
+import { fieldErrors } from '../../components/shared/FormFields.jsx';
+import ApplicationEditor from '../../components/shared/ApplicationEditor.jsx';
+import { ApplicationStatusBadge } from '../../components/shared/StatusBadge.jsx';
+import { useAsync } from '../../hooks/useAsync.js';
+import { jobsApi } from '../../api/jobs.js';
+import { useToast } from '../../context/ToastContext.jsx';
+import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, optionLabel } from '../../lib/constants.js';
+import { humanize } from '../../lib/format.js';
+
+function Meta({ label, children }) {
+  if (!children) return null;
+  return (
+    <div>
+      <dt className="text-xs text-zinc-500">{label}</dt>
+      <dd className="mt-0.5 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+export default function JobDetailPage() {
+  const { jobId } = useParams();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const state = useAsync(async () => {
+    const [job, application] = await Promise.all([jobsApi.get(jobId), jobsApi.application(jobId)]);
+    return { job, application };
+  }, [jobId]);
+  const [editing, setEditing] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+
+  async function saveEdit() {
+    setSaving(true);
+    try {
+      const job = await jobsApi.update(jobId, formToJob(editing));
+      state.setData((d) => ({ ...d, job }));
+      setEditing(null);
+      toast.success('Job updated');
+    } catch (err) {
+      setErrors(fieldErrors(err));
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    if (!confirm('Delete this job and its application record?')) return;
+    try {
+      await jobsApi.remove(jobId);
+      toast.success('Job deleted');
+      navigate('/jobs');
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  return (
+    <AsyncBoundary state={state}>
+      {({ job, application }) => (
+        <>
+          <PageHeader
+            title={job.title}
+            actions={
+              <>
+                <Button variant="secondary" icon={Pencil} onClick={() => (setErrors({}), setEditing(jobToForm(job)))}>
+                  Edit
+                </Button>
+                <Button variant="ghost" icon={Trash2} onClick={remove} aria-label="Delete job" />
+              </>
+            }
+          >
+            <Link to="/jobs" className="mb-2 inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-800">
+              <ArrowLeft className="size-3" /> Jobs
+            </Link>
+            <div className="mb-1 flex items-center gap-2 text-sm text-zinc-500">
+              <Link to={`/companies/${job.company_id}`} className="font-medium text-zinc-700 hover:underline dark:text-zinc-300">
+                {job.company_name}
+              </Link>
+              <ApplicationStatusBadge status={application.status} />
+            </div>
+          </PageHeader>
+
+          <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
+            <div className="space-y-6">
+              <Card>
+                <div className="p-5">
+                  <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                    <Meta label="Location">{job.location}</Meta>
+                    <Meta label="Employment">{job.employment_type && optionLabel(EMPLOYMENT_TYPES, job.employment_type)}</Meta>
+                    <Meta label="Workplace">{job.workplace_type && optionLabel(WORKPLACE_TYPES, job.workplace_type)}</Meta>
+                    <Meta label="Department">{job.department}</Meta>
+                    <Meta label="Experience">{job.experience_text}</Meta>
+                    <Meta label="Source">{humanize(job.source_type)}</Meta>
+                  </dl>
+                  {(job.required_skills.length > 0 || job.nice_to_have_skills.length > 0) && (
+                    <div className="mt-5 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {job.required_skills.map((s) => (
+                          <Badge key={s} tone="indigo">
+                            {s}
+                          </Badge>
+                        ))}
+                      </div>
+                      {job.nice_to_have_skills.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs text-zinc-500">Nice to have:</span>
+                          {job.nice_to_have_skills.map((s) => (
+                            <Badge key={s}>{s}</Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    {job.job_url && (
+                      <a href={job.job_url} target="_blank" rel="noopener noreferrer">
+                        <Button size="sm" variant="secondary" icon={ExternalLink}>
+                          Job posting
+                        </Button>
+                      </a>
+                    )}
+                    {job.application_url && job.application_url !== job.job_url && (
+                      <a href={job.application_url} target="_blank" rel="noopener noreferrer">
+                        <Button size="sm" variant="secondary" icon={ExternalLink}>
+                          Apply
+                        </Button>
+                      </a>
+                    )}
+                    <Link to={`/jobs/${job.id}/discover`}>
+                      <Button size="sm" icon={Users}>
+                        Find contacts
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              </Card>
+              <Card>
+                <CardHeader title="Job description" />
+                <div className="p-5 text-sm leading-relaxed whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{job.description || 'No description.'}</div>
+              </Card>
+            </div>
+            <Card className="h-fit">
+              <CardHeader title="Application" />
+              <div className="p-5">
+                <ApplicationEditor
+                  key={application.updated_at}
+                  application={application}
+                  onChange={(a) => state.setData((d) => ({ ...d, application: a }))}
+                />
+              </div>
+            </Card>
+          </div>
+
+          <Modal
+            open={!!editing}
+            onClose={() => setEditing(null)}
+            title="Edit job"
+            size="lg"
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setEditing(null)}>
+                  Cancel
+                </Button>
+                <Button onClick={saveEdit} loading={saving}>
+                  Save
+                </Button>
+              </>
+            }
+          >
+            {editing && <JobForm values={editing} errors={errors} onChange={(k, v) => setEditing((f) => ({ ...f, [k]: v }))} />}
+          </Modal>
+        </>
+      )}
+    </AsyncBoundary>
+  );
+}

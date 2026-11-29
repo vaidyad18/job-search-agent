@@ -80,8 +80,24 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
     - `generateText` for free-form generation
   - `patchOf(schema)` in `schemas/common.js`: **use it for every PATCH**, because zod 4 applies `.default()` values inside `.partial()` and would otherwise wipe fields
   - Client: Profile page (resume card, basics, skills chips, config-driven section editors in `pages/profile/sections.js`), reusable `Modal` and `FormFields`, AI consent toggle in Settings
-  - 22 server tests
-- [ ] **M3 Job Intelligence:** ATS (Greenhouse/Lever/Ashby) → JSON-LD → Cheerio → AI structuring, paste input, review and save, company upsert, application auto-created
+  - 21 server tests
+- [x] **M3 Job Intelligence:**
+  - `POST /api/jobs/extract {url?, text?}` returns `{draft, steps, warnings, existing_job_id}` and never saves. Pipeline (`services/jobs/extractionPipeline.js`):
+    1. restricted domains (LinkedIn, Naukri, Indeed, Glassdoor, Wellfound, Instahyre) → 422 `PASTE_REQUIRED`, never fetched
+    2. ATS adapters in `integrations/ats/` (Greenhouse boards-api, Lever v0 postings, Ashby posting-api; add more in `ats/index.js`)
+    3. `fetchPage` (robots.txt check, SSRF guard against private IPs, honest User-Agent, 3 MB cap)
+    4. JSON-LD JobPosting
+    5. Cheerio text extraction
+    6. AI structuring (`ai/prompts/jobParsing.js`), or keyword fallback (`keywords.js`) when AI is unavailable
+  - Guardrail: AI-reported skills are kept only if they appear literally in the description.
+  - Tests use `utils/http.js#__setHttpTestDoubles({fetch, resolve})`.
+  - `POST /api/jobs` runs one transaction:
+    - company upsert (by domain, else normalized name; ATS and job-board domains are never used as company domains)
+    - job insert (duplicate check on `job_url_normalized` or ATS id → 409 `DUPLICATE_JOB` with `details.job_id`)
+    - application created with status `saved`, plus a history row
+  - Endpoints: `/api/jobs` CRUD and `GET /:id/application`; `/api/companies` (list with counts, get, patch); `/api/applications` (list, filter, patch with status history, auto `applied_at` on "applied"); interviews (`POST /api/applications/:id/interviews`, `PATCH`/`DELETE /api/interviews/:id`).
+  - Client: Jobs list (search and status filter), Add Job (URL or paste tabs → review form with extraction steps and warnings), Job detail (meta, skills, description, edit modal, `ApplicationEditor` sidebar), Applications page (status chips with counts, inline status change, detail modal with interviews and history).
+  - 37 server tests
 - [ ] **M4 Companies & Contacts:** discovery source plugins (job posting, team page, GitHub), manual add, dedupe, verification and approval, ranking
 - [ ] **M5 AI Outreach:** provider interface (`gemini`, `mock`), 6 message types, claim guardrail, composer, versions
 - [ ] **M6 Gmail:** OAuth + PKCE, encrypted token, transactional send with limit and idempotency
