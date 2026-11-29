@@ -178,7 +178,11 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
     - Follow-ups page: Due now / Upcoming / Done tabs; editor modal with generate, edit, flags, approve, Gmail send with confirmation, LinkedIn copy/open/mark, skip, complete, reschedule.
   - Migration down functions must use raw `ALTER TABLE … DROP COLUMN`: knex's SQLite `dropColumn` rebuilds the table and breaks foreign keys.
   - 69 server tests
-- [ ] **M8 Dashboard:** filters, pipeline, charts
+- [x] **M8 Dashboard:**
+  - `GET /api/dashboard/summary` returns `{stats, pipeline[7], funnel[drafted, approved, sent, replied], dueFollowups (≤3 days ahead), upcomingInterviews}`.
+  - Filters: `company_id`, `search`, `application_status`, `outreach_status`, `channel`, `from`, `to`. Job filters scope everything; outreach filters scope outreach-derived numbers; dates apply to each metric's own date.
+  - Client: filter row, 11 KPI tiles linking to their pages, and the `BarList` component (single-hue CSS bars rendered as a table, so they're accessible; hover title) for the pipeline and funnel (with reply rate). Checked in light and dark mode and at 390px width.
+  - 70 server tests
 - [ ] **M9 Hardening and docs**
 
 ## Commands

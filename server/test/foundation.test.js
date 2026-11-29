@@ -44,8 +44,9 @@ describe('foundation', () => {
   it('dashboard summary returns zero counts on empty DB', async () => {
     const res = await api.get('/api/dashboard/summary');
     expect(res.status).toBe(200);
-    expect(res.body.jobs).toBe(0);
-    expect(res.body.followupsDue).toBe(0);
+    expect(res.body.stats.jobs).toBe(0);
+    expect(res.body.stats.followupsDue).toBe(0);
+    expect(res.body.pipeline).toHaveLength(7);
   });
 
   it('integration status never leaks secrets', async () => {
