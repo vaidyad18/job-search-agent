@@ -21,6 +21,7 @@ const schema = z.object({
   CLIENT_ORIGIN: z.string().url().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_FILE: z.string().default('data/app.db'),
+  UPLOAD_DIR: z.string().default('data/uploads'),
   TOKEN_ENCRYPTION_KEY: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 bytes)')
@@ -48,6 +49,7 @@ export const env = Object.freeze({
     parsed.data.DATABASE_FILE === ':memory:'
       ? ':memory:'
       : path.resolve(SERVER_ROOT, parsed.data.DATABASE_FILE),
+  UPLOAD_PATH: path.resolve(SERVER_ROOT, parsed.data.UPLOAD_DIR),
   isTest: parsed.data.NODE_ENV === 'test',
   isDev: parsed.data.NODE_ENV === 'development',
 });

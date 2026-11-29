@@ -22,6 +22,10 @@ export function errorHandler(err, req, res, _next) {
   if (err?.code?.startsWith?.('SQLITE_CONSTRAINT_FOREIGNKEY')) {
     return res.status(409).json({ error: { code: 'REFERENCE_CONFLICT', message: 'Referenced record is missing or still in use' } });
   }
+  if (err?.name === 'MulterError') {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return res.status(status).json({ error: { code: err.code, message: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 5 MB)' : err.message } });
+  }
   if (err?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Malformed JSON body' } });
   }

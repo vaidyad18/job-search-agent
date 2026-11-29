@@ -6,6 +6,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   followup_interval_days: 5,
   default_tone: 'professional',
   signature: '',
+  ai_data_consent: false,
 });
 
 export const settingsUpdateSchema = z
@@ -14,6 +15,7 @@ export const settingsUpdateSchema = z
     followup_interval_days: z.number().int().min(1).max(60),
     default_tone: z.enum(['professional', 'friendly', 'concise', 'enthusiastic']),
     signature: z.string().max(1000),
+    ai_data_consent: z.boolean(),
   })
   .partial()
   .strict();

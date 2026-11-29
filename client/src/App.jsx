@@ -3,6 +3,7 @@ import AppLayout from './components/layout/AppLayout.jsx';
 import ComingSoon from './components/shared/ComingSoon.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+import ProfilePage from './pages/ProfilePage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
 const soon = (title, milestone, description) => <ComingSoon title={title} milestone={milestone} description={description} />;
@@ -12,7 +13,7 @@ export default function App() {
     <Routes>
       <Route element={<AppLayout />}>
         <Route index element={<DashboardPage />} />
-        <Route path="profile" element={soon('Profile & Resume', 2, 'Your professional profile — the source of truth for outreach.')} />
+        <Route path="profile" element={<ProfilePage />} />
         <Route path="jobs" element={soon('Jobs', 3)} />
         <Route path="jobs/new" element={soon('Add Job', 3)} />
         <Route path="jobs/:jobId" element={soon('Job Details', 3)} />

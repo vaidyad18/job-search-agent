@@ -43,6 +43,7 @@ function PreferencesForm({ initial, onSaved }) {
         followup_interval_days: Number(form.followup_interval_days),
         default_tone: form.default_tone,
         signature: form.signature,
+        ai_data_consent: !!form.ai_data_consent,
       });
       onSaved(saved);
       toast.success('Settings saved');
@@ -77,6 +78,25 @@ function PreferencesForm({ initial, onSaved }) {
       <Field label="Email signature" error={errors.signature}>
         <textarea rows={3} className="input" value={form.signature} onChange={set('signature')} placeholder="Your name&#10;Portfolio · GitHub · Phone" />
       </Field>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={!!form.ai_data_consent}
+            onChange={(e) => setForm((f) => ({ ...f, ai_data_consent: e.target.checked }))}
+          />
+          <span>
+            <span className="font-medium">Allow sending profile and resume data to the AI provider</span>
+            <span className="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">
+              Resume extraction and message generation send your profile text (and contacts' public professional details) to the configured AI provider.
+              On Google AI Studio's <strong>free tier</strong>, Google may use prompts and responses to improve its products and human reviewers may read
+              them; the paid tier excludes this. Emails and phone numbers are stripped from resume text before it is sent. Leave this off to enter your
+              profile manually.
+            </span>
+          </span>
+        </label>
+      </div>
       <div className="flex justify-end">
         <Button type="submit" loading={saving}>
           Save settings

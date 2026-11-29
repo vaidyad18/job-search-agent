@@ -63,7 +63,24 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - dashboard summary counts, integrations status
   - app shell with sidebar, dark mode, Dashboard and Settings pages, placeholder routes
   - 11 tests
-- [ ] **M2 Profile & Resume:** multer upload (PDF/DOCX → `unpdf`/`mammoth`), profile CRUD, AI-assisted extraction with review
+- [x] **M2 Profile & Resume:**
+  - `/api/profile` routes:
+    - `GET /` returns the full profile
+    - `PATCH /basics`
+    - generic `/:section` CRUD (skills, experiences, projects, education, achievements, driven by the `PROFILE_SECTIONS` registry in `schemas/profile.js`)
+    - `POST /import` (merge or replace, dedupes)
+    - `/resumes` (upload via multer to memory, magic-byte type check, saved as `data/uploads/resumes/<uuid>.<ext>`, text extracted locally; also download, activate, delete, and `POST /:id/extract`)
+  - AI extraction:
+    - requires the `ai_data_consent` setting (returns 412 `AI_CONSENT_REQUIRED` otherwise)
+    - emails and phone numbers are extracted by local regex and redacted before the text goes to the AI
+    - returns a proposal only; the UI review modal lets you untick items, then calls import
+  - AI layer (`server/src/ai`):
+    - `getAiProvider()` returns either `gemini` (REST, key sent in a header) or `mock` (tests only, with an `enqueue` queue)
+    - `generateStructured({purpose, system, prompt, schema})` validates JSON output, retries once, and logs to `ai_requests` (no prompt content)
+    - `generateText` for free-form generation
+  - `patchOf(schema)` in `schemas/common.js`: **use it for every PATCH**, because zod 4 applies `.default()` values inside `.partial()` and would otherwise wipe fields
+  - Client: Profile page (resume card, basics, skills chips, config-driven section editors in `pages/profile/sections.js`), reusable `Modal` and `FormFields`, AI consent toggle in Settings
+  - 22 server tests
 - [ ] **M3 Job Intelligence:** ATS (Greenhouse/Lever/Ashby) → JSON-LD → Cheerio → AI structuring, paste input, review and save, company upsert, application auto-created
 - [ ] **M4 Companies & Contacts:** discovery source plugins (job posting, team page, GitHub), manual add, dedupe, verification and approval, ranking
 - [ ] **M5 AI Outreach:** provider interface (`gemini`, `mock`), 6 message types, claim guardrail, composer, versions
@@ -83,4 +100,7 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
 - lucide-react has no brand icons (no LinkedIn logo). Use generic icons.
 - Installed major versions are newer than older docs describe: zod 4, vitest 5, vite 8, react-router 8 (import from `react-router`, not `react-router-dom`), Express 5 (`req.query` is read-only, so use `req.valid`).
 - Google OAuth apps left in "Testing" mode get refresh tokens that expire after 7 days. Document this in M6.
-- Gemini free tier: Google may use prompts to improve its products, and human reviewers may read them. Show this notice in the UI before sending profile data (M2/M5).
+- Gemini free tier: Google may use prompts to improve its products, and human reviewers may read them. The notice is shown in Settings next to the consent toggle.
+- The real Gemini call has not been tested in CI because there is no key. The first real run should verify the model name and quota (`GEMINI_MODEL`).
+- Scanned (image-only) PDFs yield no text. The UI warns about this and you fill the profile in manually.
+- Pushing to GitHub was blocked (403, Claude GitHub App has no access to the repo). Commits are local until access is fixed.
