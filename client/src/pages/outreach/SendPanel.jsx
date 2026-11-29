@@ -154,6 +154,7 @@ function EmailSend({ o, dirty, onChange }) {
 
 export default function SendPanel({ outreach: o, dirty, onChange }) {
   if (o.status === 'draft' && !o.emails?.length) return null;
+  if (o.channel === 'linkedin' && o.status !== 'approved') return null;
   return (
     <Card>
       <CardHeader title={o.channel === 'email' ? 'Send' : 'Send on LinkedIn'} />

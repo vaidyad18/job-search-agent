@@ -183,3 +183,36 @@ export const outreachService = {
     return o;
   },
 };
+
+// ---- Manual status tracking (LinkedIn sends, replies, outcomes) ------------------------------
+import { addDays as _addDays } from '../../repositories/followupRepository.js';
+import { syncNextDue } from '../followups/followupService.js';
+
+const TRANSITIONS = {
+  sent: ['approved'], // LinkedIn only: user sent it manually
+  replied: ['sent', 'no_response', 'unsuccessful'],
+  no_response: ['sent', 'replied', 'unsuccessful'],
+  unsuccessful: ['sent', 'replied', 'no_response'],
+};
+
+outreachService.setStatus = async function setStatus(id, { status, note }) {
+  const o = await outreachRepository.findById(id);
+  if (!o) throw notFound('Outreach');
+  if (!TRANSITIONS[status]?.includes(o.status)) throw badRequest(`Can't change status from ${o.status} to ${status}`);
+  if (status === 'sent' && o.channel === 'email') throw badRequest('Emails are marked sent automatically when sent through Gmail');
+  const { followup_interval_days } = await settingsService.get();
+  await getDb().transaction(async (trx) => {
+    const patch = { status };
+    if (status === 'sent') patch.sent_at = trx.fn.now();
+    if (status === 'replied') patch.replied_at = trx.fn.now();
+    await outreachRepository.update(id, patch, trx);
+    if (status === 'sent') {
+      await followupRepository.create({ outreach_id: id, sequence_no: await followupRepository.nextSequence(id, trx), due_date: _addDays(followup_interval_days), status: 'pending' }, trx);
+    }
+    // A reply or a final outcome closes any open follow-ups.
+    if (['replied', 'unsuccessful'].includes(status)) await followupRepository.closeOpen(id, 'skipped', trx);
+    await outreachRepository.addEvent(id, status === 'sent' ? 'marked_sent_manually' : `marked_${status}`, note ? { note } : null, trx);
+    await syncNextDue(id, trx);
+  });
+  return this.get(id);
+};

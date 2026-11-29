@@ -10,6 +10,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { MESSAGE_TYPES, TONES, optionLabel } from '../../lib/constants.js';
 import { humanize, parseDbDate } from '../../lib/format.js';
 import SendPanel from './SendPanel.jsx';
+import TrackingPanel from './TrackingPanel.jsx';
 
 const EDITABLE = ['draft', 'approved'];
 const ORIGIN = { ai: 'AI draft', edit: 'Your edit', regenerate: 'Regenerated' };
@@ -213,6 +214,7 @@ export default function OutreachComposerPage() {
                 )}
 
                 <SendPanel outreach={o} dirty={dirty} onChange={state.setData} />
+                <TrackingPanel o={o} onChange={state.setData} />
               </div>
 
               <div className="space-y-6">

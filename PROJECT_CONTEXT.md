@@ -159,7 +159,25 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - Client: `GmailCard` in Settings; `SendPanel` (blocker list, confirm dialog, email log with resolve buttons).
   - `followupRepository` (list/create/update/`closeOpen`, `addDays`) was added for M7.
   - 65 server tests
-- [ ] **M7 LinkedIn assist + Follow-ups**
+- [x] **M7 LinkedIn assist + Follow-ups:**
+  - `outreachService.setStatus` (`POST /api/outreach/:id/status`), allowed transitions:
+    - `approved → sent`: LinkedIn only (manual send); creates follow-up #1
+    - `sent`, `replied`, `no_response`, `unsuccessful`: can move between each other (manual corrections)
+    - `replied` or `unsuccessful` skip any open follow-ups
+    - `outreach.next_followup_at` is kept equal to the earliest open follow-up (`syncNextDue`)
+  - `POST /api/outreach/:id/followups` schedules another follow-up.
+  - `followupService` (`/api/followups`):
+    - list (`status=open|done|<status>`, `due=overdue|today|upcoming`, `channel`), get (with guardrail `flags` / `open_flags`)
+    - `generate` (AI, needs consent, original message as context; email subject "Re: …")
+    - `PATCH` (body, subject, due_date), dismiss flag (stored in `followups.dismissed_flags`, migration 6), approve (blocked by open flags)
+    - `send`: email only, via `sendTrackedEmail` with idempotency key `followup:<id>` and the original Gmail `threadId`
+    - `mark` (sent: LinkedIn only; completed; skipped with a reason)
+  - Client:
+    - `LinkedInPanel`: copy message, open profile in a new tab, "I sent it". No LinkedIn automation.
+    - `TrackingPanel`: outcome buttons, follow-up list, schedule another.
+    - Follow-ups page: Due now / Upcoming / Done tabs; editor modal with generate, edit, flags, approve, Gmail send with confirmation, LinkedIn copy/open/mark, skip, complete, reschedule.
+  - Migration down functions must use raw `ALTER TABLE … DROP COLUMN`: knex's SQLite `dropColumn` rebuilds the table and breaks foreign keys.
+  - 69 server tests
 - [ ] **M8 Dashboard:** filters, pipeline, charts
 - [ ] **M9 Hardening and docs**
 

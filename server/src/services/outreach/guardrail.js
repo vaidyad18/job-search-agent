@@ -70,7 +70,9 @@ export function checkClaims({ subject, body, facts, aiClaims = [], skillsInProfi
 
   // 3. Technologies must be in the candidate profile
   const profileSkills = new Set(skillsInProfile.map((s) => s.toLowerCase()));
-  for (const skill of detectSkills(text)) {
+  const detected = detectSkills(text);
+  const detectedLower = new Set(detected.map((s) => s.toLowerCase()));
+  for (const skill of detected) {
     const inProfile = profileSkills.has(skill.toLowerCase()) || profileText.includes(skill.toLowerCase());
     if (inProfile) add({ claim_text: `Mentions ${skill}`, status: 'supported', evidence_source: 'profile', evidence_ref: null });
     else
@@ -89,7 +91,7 @@ export function checkClaims({ subject, body, facts, aiClaims = [], skillsInProfi
     for (const w of words) {
       if (w.index === 0 && !w[0].includes(' ')) continue; // sentence-initial single word
       const phrase = w[0].replace(/[.']+$/, '').replace(/^(?:Hi|Hello|Dear|Thanks|Best|Regards|Cheers|I)\s+/, '');
-      const tokens = phrase.split(/\s+/).filter((t) => !STOP.has(t.toLowerCase()));
+      const tokens = phrase.split(/\s+/).filter((t) => !STOP.has(t.toLowerCase()) && !detectedLower.has(t.toLowerCase())); // technologies are checked above
       if (!tokens.length) continue;
       const missing = tokens.filter((t) => t.length > 1 && !allText.includes(norm(t).trim()));
       if (missing.length) add({ claim_text: `Name "${phrase}" isn't in your profile, the job or the recipient's details`, status: 'unsupported', evidence_source: 'none', evidence_ref: null });

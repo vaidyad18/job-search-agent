@@ -1,6 +1,5 @@
 import { Routes, Route } from 'react-router';
 import AppLayout from './components/layout/AppLayout.jsx';
-import ComingSoon from './components/shared/ComingSoon.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
@@ -14,10 +13,10 @@ import ContactDetailPage from './pages/contacts/ContactDetailPage.jsx';
 import CompaniesPage from './pages/companies/CompaniesPage.jsx';
 import CompanyDetailPage from './pages/companies/CompanyDetailPage.jsx';
 import OutreachPage from './pages/outreach/OutreachPage.jsx';
+import FollowupsPage from './pages/FollowupsPage.jsx';
 import OutreachComposerPage from './pages/outreach/OutreachComposerPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
-const soon = (title, milestone, description) => <ComingSoon title={title} milestone={milestone} description={description} />;
 
 export default function App() {
   return (
@@ -36,7 +35,7 @@ export default function App() {
         <Route path="applications" element={<ApplicationsPage />} />
         <Route path="outreach" element={<OutreachPage />} />
         <Route path="outreach/:outreachId" element={<OutreachComposerPage />} />
-        <Route path="followups" element={soon('Follow-ups', 7)} />
+        <Route path="followups" element={<FollowupsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
