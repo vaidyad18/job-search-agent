@@ -21,3 +21,25 @@ export const WORKPLACE_TYPES = [
   { value: 'remote', label: 'Remote' },
 ];
 export const optionLabel = (list, v) => list.find((o) => o.value === v)?.label ?? v;
+
+export const VERIFICATION = {
+  verified_public: { label: 'Verified public', tone: 'green', hint: 'Found on a public source (linked below)' },
+  user_provided: { label: 'User provided', tone: 'blue', hint: 'Entered by you' },
+  inferred: { label: 'Inferred', tone: 'amber', hint: 'Not verified — never used for sending' },
+  none: { label: 'Unverified', tone: 'gray', hint: 'No verification' },
+};
+export const REVIEW = {
+  pending: { label: 'Needs review', tone: 'amber' },
+  approved: { label: 'Approved', tone: 'green' },
+  rejected: { label: 'Rejected', tone: 'red' },
+};
+export const ROLE_LABELS = {
+  recruiter: 'Recruiter',
+  talent_acquisition: 'Talent acquisition',
+  hiring_manager: 'Hiring manager',
+  engineering_manager: 'Engineering manager',
+  tech_lead: 'Tech lead',
+  senior_engineer: 'Senior engineer',
+  engineer: 'Engineer',
+  other: 'Other',
+};

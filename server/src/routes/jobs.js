@@ -4,6 +4,10 @@ import { idParam, patchOf } from '../schemas/common.js';
 import { jobCreateSchema, jobExtractSchema, jobFieldsSchema, jobListQuery } from '../schemas/jobs.js';
 import { jobService } from '../services/jobs/jobService.js';
 import { applicationService } from '../services/applications/applicationService.js';
+import { contactService } from '../services/contacts/contactService.js';
+import { discoveryService } from '../services/discovery/discoveryService.js';
+import { discoverSchema, linkContactSchema } from '../schemas/contacts.js';
+import { z } from 'zod';
 
 const router = Router();
 router.post('/extract', validate({ body: jobExtractSchema }), async (req, res) => res.json(await jobService.extract(req.valid.body)));
@@ -16,4 +20,16 @@ router.delete('/:id', validate({ params: idParam }), async (req, res) => {
   await jobService.remove(req.valid.params.id);
   res.status(204).end();
 });
+router.get('/:id/contacts', validate({ params: idParam }), async (req, res) => res.json(await contactService.forJob(req.valid.params.id)));
+router.post('/:id/contacts', validate({ params: idParam, body: linkContactSchema }), async (req, res) => {
+  await contactService.linkToJob(req.valid.params.id, req.valid.body.contact_id);
+  res.json(await contactService.forJob(req.valid.params.id));
+});
+router.delete('/:id/contacts/:contactId', validate({ params: idParam.extend({ contactId: z.coerce.number().int().positive() }) }), async (req, res) => {
+  await contactService.unlinkFromJob(req.valid.params.id, req.valid.params.contactId);
+  res.status(204).end();
+});
+router.post('/:id/discover', validate({ params: idParam, body: discoverSchema }), async (req, res) =>
+  res.json(await discoveryService.discoverForJob(req.valid.params.id, req.valid.body.sources))
+);
 export default router;

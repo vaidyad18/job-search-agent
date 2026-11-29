@@ -5,6 +5,8 @@ import settingsRoutes from './settings.js';
 import dashboardRoutes from './dashboard.js';
 import profileRoutes from './profile.js';
 import jobRoutes from './jobs.js';
+import contactRoutes from './contacts.js';
+import { discoveryService } from '../services/discovery/discoveryService.js';
 import companyRoutes from './companies.js';
 import applicationRoutes, { interviewRoutes } from './applications.js';
 
@@ -21,6 +23,8 @@ router.use('/settings', settingsRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/profile', profileRoutes);
 router.use('/jobs', jobRoutes);
+router.use('/contacts', contactRoutes);
+router.get('/discovery/sources', (_req, res) => res.json(discoveryService.sources()));
 router.use('/companies', companyRoutes);
 router.use('/applications', applicationRoutes);
 router.use('/interviews', interviewRoutes);

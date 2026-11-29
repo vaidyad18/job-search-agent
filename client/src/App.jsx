@@ -8,6 +8,11 @@ import JobsPage from './pages/jobs/JobsPage.jsx';
 import AddJobPage from './pages/jobs/AddJobPage.jsx';
 import JobDetailPage from './pages/jobs/JobDetailPage.jsx';
 import ApplicationsPage from './pages/ApplicationsPage.jsx';
+import DiscoverContactsPage from './pages/contacts/DiscoverContactsPage.jsx';
+import ContactsPage from './pages/contacts/ContactsPage.jsx';
+import ContactDetailPage from './pages/contacts/ContactDetailPage.jsx';
+import CompaniesPage from './pages/companies/CompaniesPage.jsx';
+import CompanyDetailPage from './pages/companies/CompanyDetailPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
 const soon = (title, milestone, description) => <ComingSoon title={title} milestone={milestone} description={description} />;
@@ -21,11 +26,11 @@ export default function App() {
         <Route path="jobs" element={<JobsPage />} />
         <Route path="jobs/new" element={<AddJobPage />} />
         <Route path="jobs/:jobId" element={<JobDetailPage />} />
-        <Route path="jobs/:jobId/discover" element={soon('Discover Contacts', 4)} />
-        <Route path="companies" element={soon('Companies', 4)} />
-        <Route path="companies/:companyId" element={soon('Company Details', 4)} />
-        <Route path="contacts" element={soon('Contacts', 4)} />
-        <Route path="contacts/:contactId" element={soon('Contact Details', 4)} />
+        <Route path="jobs/:jobId/discover" element={<DiscoverContactsPage />} />
+        <Route path="companies" element={<CompaniesPage />} />
+        <Route path="companies/:companyId" element={<CompanyDetailPage />} />
+        <Route path="contacts" element={<ContactsPage />} />
+        <Route path="contacts/:contactId" element={<ContactDetailPage />} />
         <Route path="applications" element={<ApplicationsPage />} />
         <Route path="outreach" element={soon('Outreach History', 5)} />
         <Route path="outreach/:outreachId" element={soon('Outreach Composer', 5)} />

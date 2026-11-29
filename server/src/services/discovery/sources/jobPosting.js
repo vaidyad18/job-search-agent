@@ -1,0 +1,45 @@
+import { aiPeople, evidenceAround } from '../people.js';
+
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const MAILBOX = /^(careers?|jobs?|recruit\w*|talent\w*|hr|hiring|people|apply|resumes?|cv|work|join\w*)$/i;
+
+export default {
+  type: 'job_posting',
+  label: 'Job posting',
+  async discover({ job, company }) {
+    const text = job.description || '';
+    const candidates = [];
+    const notes = [];
+    const source = (needle, fields) => ({ type: 'job_posting', url: job.job_url, evidence: evidenceAround(text, needle), fields });
+
+    const { people, aiUsed, dropped, error } = await aiPeople(text, company.name);
+    if (!aiUsed) notes.push(error ? `AI name extraction failed: ${error}` : 'AI not configured — only email addresses were scanned');
+    if (dropped) notes.push(`${dropped} AI-suggested name(s) were dropped because they don't appear verbatim in the posting`);
+
+    const emails = [...new Set((text.match(EMAIL_RE) || []).map((e) => e.toLowerCase()))];
+    const usedEmails = new Set();
+    for (const p of people) {
+      const parts = p.full_name.toLowerCase().split(/\s+/);
+      const email = emails.find((e) => parts.some((t) => t.length > 2 && e.split('@')[0].includes(t)));
+      if (email) usedEmails.add(email);
+      candidates.push({ ...p, email: email || null, verification_status: 'verified_public', source: source(p.full_name, ['full_name', p.designation && 'designation', email && 'email'].filter(Boolean)) });
+    }
+    for (const email of emails.filter((e) => !usedEmails.has(e))) {
+      const local = email.split('@')[0];
+      if (!MAILBOX.test(local)) {
+        notes.push(`Found ${email} in the posting but couldn't attribute it to a named person — add it manually if you know who it belongs to`);
+        continue;
+      }
+      candidates.push({
+        full_name: `${company.name} hiring inbox`,
+        designation: 'Recruiting team inbox (not an individual)',
+        email,
+        verification_status: 'verified_public',
+        notes: 'Team mailbox published in the job posting.',
+        source: source(email, ['email']),
+      });
+    }
+    if (!candidates.length) notes.push('No named people or hiring emails in the job posting');
+    return { candidates, notes };
+  },
+};

@@ -98,7 +98,20 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - Endpoints: `/api/jobs` CRUD and `GET /:id/application`; `/api/companies` (list with counts, get, patch); `/api/applications` (list, filter, patch with status history, auto `applied_at` on "applied"); interviews (`POST /api/applications/:id/interviews`, `PATCH`/`DELETE /api/interviews/:id`).
   - Client: Jobs list (search and status filter), Add Job (URL or paste tabs → review form with extraction steps and warnings), Job detail (meta, skills, description, edit modal, `ApplicationEditor` sidebar), Applications page (status chips with counts, inline status change, detail modal with interviews and history).
   - 37 server tests
-- [ ] **M4 Companies & Contacts:** discovery source plugins (job posting, team page, GitHub), manual add, dedupe, verification and approval, ranking
+- [x] **M4 Companies & Contacts:**
+  - Contacts API (`routes/contacts.js`): list (filters), manual create (`user_provided` + `approved` + a `manual` source row; 409 `DUPLICATE_CONTACT` on LinkedIn, email or GitHub match; 409 `POSSIBLE_DUPLICATE` on same name unless `force`), get (with sources and linked jobs), patch, `POST /:id/review`, delete.
+  - Eligibility (`contactService.emailEligibility`): `can_email` requires an email, `verification_status ∈ {verified_public, user_provided}` and `review_status = approved`. An email the user edits becomes `user_provided`.
+  - Discovery (`services/discovery`): source registry in `sources/index.js`, interface `{type, label, discover({job, company}) → {candidates, notes}}`.
+    - `job_posting`: AI names, grounded verbatim; emails attributed to a named person by matching name tokens; role mailboxes become a "<Company> hiring inbox" contact; unattributable personal emails are only noted.
+    - `team_page`: `/team`, `/about` and similar paths via robots-aware `fetchPage`; JSON-LD Person plus grounded AI; LinkedIn link taken only from the same card (`linkedInNear` with the other names on the page).
+    - `github`: uses the company's org, or searches for one and accepts it only if the org website matches the company domain (then saves it); public members, max 15; members without a full name are skipped; only the email they made public.
+    - New candidates are saved as `pending`. Merging into existing contacts adds a source and fills only blank fields.
+    - Endpoints: `POST /api/jobs/:id/discover {sources}`, `GET /api/discovery/sources`.
+  - Ranking (`services/contacts/ranking.js`): deterministic role weight, plus team-token and skill overlap, plus a technical-recruiter bonus. The reason is a readable string. Confidence comes from the source type. Stored in `job_contacts`, re-scored when a contact is edited.
+  - Job contacts: `GET /api/jobs/:id/contacts` (`{linked (ranked, with sources), others}`), `POST` link, `DELETE` unlink.
+  - Client: Discover Contacts (sources, run summary, ranked list with approve/reject/unlink, link other company contacts, manual add modal), Contacts list, Contact detail (sources with evidence, eligibility, linked jobs, edit/verify), Companies list, Company detail (editable website, LinkedIn, GitHub org).
+  - **Never call `getDb()` inside a `db.transaction` callback.** The pool size is 1, so it deadlocks. Pass `trx` through.
+  - 48 server tests
 - [ ] **M5 AI Outreach:** provider interface (`gemini`, `mock`), 6 message types, claim guardrail, composer, versions
 - [ ] **M6 Gmail:** OAuth + PKCE, encrypted token, transactional send with limit and idempotency
 - [ ] **M7 LinkedIn assist + Follow-ups**
