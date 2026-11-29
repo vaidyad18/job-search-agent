@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    env: { NODE_ENV: 'test', DATABASE_FILE: ':memory:', UPLOAD_DIR: 'data/test-uploads', TOKEN_ENCRYPTION_KEY: '0'.repeat(64), AI_PROVIDER: 'mock' },
+    env: { NODE_ENV: 'test', DATABASE_FILE: ':memory:', UPLOAD_DIR: 'data/test-uploads', TOKEN_ENCRYPTION_KEY: '0'.repeat(64), AI_PROVIDER: 'mock', GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' },
     setupFiles: ['./test/setup.js'],
     fileParallelism: false,
   },

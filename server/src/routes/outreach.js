@@ -5,6 +5,7 @@ import { idParam, optStr } from '../schemas/common.js';
 import { CHANNELS, MESSAGE_TYPES, OUTREACH_STATUSES } from '../db/enums.js';
 import { TONES } from '../ai/prompts/outreach.js';
 import { outreachService } from '../services/outreach/outreachService.js';
+import { sendService } from '../services/gmail/sendService.js';
 
 const router = Router();
 const listQuery = z.object({
@@ -42,6 +43,14 @@ router.post('/:id/claims/:claimId/dismiss', validate({ params: idParam.extend({ 
   res.json(await outreachService.dismissClaim(req.valid.params.id, req.valid.params.claimId))
 );
 router.post('/:id/approve', validate({ params: idParam }), async (req, res) => res.json(await outreachService.approve(req.valid.params.id)));
+router.post('/:id/send', validate({ params: idParam, body: z.object({ confirm_to: z.string().trim().min(3) }) }), async (req, res) => {
+  await sendService.sendOutreach(req.valid.params.id, req.valid.body);
+  res.json(await outreachService.get(req.valid.params.id));
+});
+router.post('/:id/emails/resolve', validate({ params: idParam, body: z.object({ email_id: z.number().int().positive(), outcome: z.enum(['sent', 'not_sent']) }) }), async (req, res) => {
+  await sendService.resolveUnknown(req.valid.params.id, req.valid.body);
+  res.json(await outreachService.get(req.valid.params.id));
+});
 router.delete('/:id', validate({ params: idParam }), async (req, res) => {
   await outreachService.remove(req.valid.params.id);
   res.status(204).end();

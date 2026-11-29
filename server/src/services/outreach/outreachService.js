@@ -8,6 +8,8 @@ import { contactService } from '../contacts/contactService.js';
 import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, OUTREACH_PROMPT_VERSION, MESSAGE_SPECS, buildFacts, buildOutreachPrompt, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims, lintMessage } from './guardrail.js';
+import { emailRepository } from '../../repositories/gmailRepository.js';
+import { followupRepository } from '../../repositories/followupRepository.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
 const EDITABLE = ['draft', 'approved'];
@@ -61,11 +63,13 @@ export const outreachService = {
   async get(id) {
     const o = await outreachRepository.findById(id);
     if (!o) throw notFound('Outreach');
-    const [versions, events, others, contact] = await Promise.all([
+    const [versions, events, others, contact, emails, followups] = await Promise.all([
       outreachRepository.versions(id),
       outreachRepository.events(id),
       outreachRepository.otherForContact(o.contact_id, o.job_id),
       contactRepository.findById(o.contact_id),
+      emailRepository.forOutreach(id),
+      followupRepository.forOutreach(id),
     ]);
     const claims = o.current_version_id ? await outreachRepository.claims(o.current_version_id) : [];
     const spec = MESSAGE_SPECS[o.message_type];
@@ -76,6 +80,8 @@ export const outreachService = {
       open_claims: claims.filter((c) => c.status === 'unsupported').length,
       warnings: lintMessage({ channel: o.channel, messageType: o.message_type, subject: o.subject, body: o.body || '', maxChars: spec?.maxChars, words: spec?.words }),
       events,
+      emails,
+      followups,
       other_outreach_to_contact: others,
       contact_eligibility: contactService.emailEligibility(contact),
     };

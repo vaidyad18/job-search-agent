@@ -5,6 +5,7 @@ import { AsyncBoundary, Badge, Button, Card, CardHeader, Field } from '../compon
 import { useAsync } from '../hooks/useAsync.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { systemApi } from '../api/system.js';
+import GmailCard from '../components/shared/GmailCard.jsx';
 
 function StatusRow({ label, ok, detail }) {
   return (
@@ -117,6 +118,7 @@ export default function SettingsPage() {
           <CardHeader title="Preferences" />
           <AsyncBoundary state={settings}>{(s) => <PreferencesForm initial={s} onSaved={settings.setData} />}</AsyncBoundary>
         </Card>
+        <GmailCard />
         <Card>
           <CardHeader title="Integrations" description="Configured through the .env file. Secret values are never shown here." />
           <div className="divide-y divide-zinc-200 px-5 dark:divide-zinc-800">
@@ -124,7 +126,7 @@ export default function SettingsPage() {
               {(i) => (
                 <>
                   <StatusRow label="AI provider" ok={i.ai.configured} detail={`${i.ai.provider} · ${i.ai.model}`} />
-                  <StatusRow label="Google OAuth (Gmail)" ok={i.google.configured} detail="Gmail connection arrives in Milestone 6" />
+                  <StatusRow label="Google OAuth (Gmail)" ok={i.google.configured} detail="Client ID and secret in .env" />
                   <StatusRow label="GitHub token" ok={i.github.tokenConfigured} detail="Optional: raises GitHub API rate limit" />
                   <StatusRow label="Token encryption key" ok={i.encryption.configured} detail="Required before connecting Gmail" />
                 </>

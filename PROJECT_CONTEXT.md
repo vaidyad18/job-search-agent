@@ -134,7 +134,31 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
     - Outreach list with filters
     - `SendPanel` placeholder for M6/M7
   - 56 server tests
-- [ ] **M6 Gmail:** OAuth + PKCE, encrypted token, transactional send with limit and idempotency
+- [x] **M6 Gmail:** setup guide in `docs/GMAIL_SETUP.md`.
+  - `integrations/google.js`: plain `fetch`, no googleapis dependency.
+    - scopes: `openid email gmail.send`
+    - PKCE S256, `access_type=offline`, `prompt=consent`
+    - token exchange, refresh and revoke
+    - MIME builder that strips CR/LF from headers and RFC 2047-encodes the subject
+    - `gmailSend` sets `details.outcome` to `not_sent` or `unknown`
+    - `__setGoogleFetch` for tests
+  - `gmailService`:
+    - status (`configured`, `connected`, `account_email`, `sent_today`, `daily_limit`)
+    - `startAuth`: state + verifier encrypted in `oauth_states`, 10-minute TTL, single use
+    - `handleCallback`: requires the `gmail.send` scope and a refresh token; stores the refresh token encrypted; email comes from the `id_token`
+    - access token cached in memory only
+    - `invalid_grant` deletes the token → `GMAIL_RECONNECT_REQUIRED`
+    - disconnect revokes and deletes
+  - `sendService.sendTrackedEmail` is the **only** path that sends mail:
+    - re-checks eligibility
+    - one transaction for the daily-limit count (`sending` + `sent` rows created today, local time) and the idempotency-key reservation
+    - definite failure → row `failed`, key released (retry allowed)
+    - unknown outcome → row stays `sending` and blocks resend until the user resolves it (`POST /api/outreach/:id/emails/resolve`)
+  - `sendOutreach` requires an approved email, no open claims, and `confirm_to` equal to the recipient. On success: outreach `sent` + event + follow-up #1 due after `followup_interval_days`.
+  - Routes: `/api/gmail` (`status`, `POST oauth/start`, `GET oauth/callback` → redirects to `CLIENT_ORIGIN/settings?gmail=…`, `POST disconnect`), `POST /api/outreach/:id/send`.
+  - Client: `GmailCard` in Settings; `SendPanel` (blocker list, confirm dialog, email log with resolve buttons).
+  - `followupRepository` (list/create/update/`closeOpen`, `addDays`) was added for M7.
+  - 65 server tests
 - [ ] **M7 LinkedIn assist + Follow-ups**
 - [ ] **M8 Dashboard:** filters, pipeline, charts
 - [ ] **M9 Hardening and docs**
@@ -149,7 +173,7 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
 ## Known issues / notes
 - lucide-react has no brand icons (no LinkedIn logo). Use generic icons.
 - Installed major versions are newer than older docs describe: zod 4, vitest 5, vite 8, react-router 8 (import from `react-router`, not `react-router-dom`), Express 5 (`req.query` is read-only, so use `req.valid`).
-- Google OAuth apps left in "Testing" mode get refresh tokens that expire after 7 days. Document this in M6.
+- Google OAuth apps left in "Testing" mode get refresh tokens that expire after 7 days. This is documented in `docs/GMAIL_SETUP.md`, along with the production/unverified option. The real Google flow has not been run here (no credentials); it is covered by tests with a fake Google.
 - Gemini free tier: Google may use prompts to improve its products, and human reviewers may read them. The notice is shown in Settings next to the consent toggle.
 - The real Gemini call has not been tested in CI because there is no key. The first real run should verify the model name and quota (`GEMINI_MODEL`).
 - Scanned (image-only) PDFs yield no text. The UI warns about this and you fill the profile in manually.
