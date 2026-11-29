@@ -1,0 +1,17 @@
+// Single source of truth for enum values (used by migrations, zod schemas and services).
+export const APPLICATION_STATUSES = ['saved', 'applied', 'recruiter_contacted', 'interviewing', 'offer', 'rejected', 'withdrawn'];
+export const OUTREACH_STATUSES = ['draft', 'approved', 'sent', 'replied', 'no_response', 'unsuccessful'];
+export const VERIFICATION_STATUSES = ['verified_public', 'user_provided', 'inferred', 'none'];
+export const SENDABLE_VERIFICATION = ['verified_public', 'user_provided'];
+export const REVIEW_STATUSES = ['pending', 'approved', 'rejected'];
+export const ROLE_CATEGORIES = ['recruiter', 'talent_acquisition', 'engineering_manager', 'hiring_manager', 'tech_lead', 'senior_engineer', 'engineer', 'other'];
+export const CONTACT_SOURCE_TYPES = ['job_posting', 'company_website', 'team_page', 'blog', 'github', 'search_api', 'manual'];
+export const JOB_SOURCE_TYPES = ['greenhouse', 'lever', 'ashby', 'jsonld', 'html', 'manual'];
+export const CHANNELS = ['email', 'linkedin'];
+export const MESSAGE_TYPES = ['cold_email', 'referral_request', 'recruiter_outreach', 'linkedin_connection', 'linkedin_followup', 'hiring_manager', 'followup'];
+export const FOLLOWUP_STATUSES = ['pending', 'drafted', 'approved', 'sent', 'completed', 'skipped'];
+export const EMAIL_STATUSES = ['sending', 'sent', 'failed'];
+export const CLAIM_STATUSES = ['supported', 'unsupported', 'dismissed'];
+export const EXPERIENCE_TYPES = ['work', 'internship'];
+export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship', 'temporary', 'other'];
+export const WORKPLACE_TYPES = ['onsite', 'hybrid', 'remote'];

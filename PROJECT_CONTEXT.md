@@ -1,0 +1,86 @@
+# PROJECT_CONTEXT
+
+This file is the handoff document for resuming work in a new session. Keep it current after every milestone.
+
+## Product
+Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
+1. Job URL or pasted job description → structured job.
+2. Company → public contacts, with sources.
+3. Ranking.
+4. AI messages grounded in the user's profile, with a claim guardrail.
+5. Approval → Gmail send, or LinkedIn copy-and-open (manual).
+6. Tracking of applications, outreach and follow-ups.
+
+## Hard rules
+- Never fabricate contacts, URLs or emails. Every contact needs a `contact_sources` row.
+- Inferred data is never marked as verified.
+- Only `verified_public` and `user_provided` contacts that are approved can receive email.
+- Never send without explicit approval. Daily limit defaults to 10. Never auto-send follow-ups.
+- No LinkedIn scraping or automation. Respect robots.txt and terms of service. No bypassing of authentication or CAPTCHAs.
+- The AI must not invent experience. The profile is the source of truth. Unsupported claims block approval.
+- No paid services without discussing them with the user first. Mock data must be clearly labelled (`AI_PROVIDER=mock` exists for tests only).
+
+## Architecture
+- npm workspaces: `server/` (Express 5, ESM JavaScript) and `client/` (React 19, Vite 8, Tailwind v4, react-router 8).
+- Backend layers: routes (zod `validate` middleware → `req.valid`) → services (business logic) → repositories (all Knex code) → SQLite.
+- Env: `server/src/config/env.js`. Loads the root `.env` via `process.loadEnvFile` and validates it with zod.
+- Logging: pino with redaction.
+- Security middleware in `app.js`:
+  - `hostGuard` (Host must be localhost)
+  - `helmet`, CORS restricted to `CLIENT_ORIGIN`
+  - rate limit (off in tests)
+  - `csrfGuard` (writes need `X-Requested-With: job-agent`; the client axios instance sets it)
+- Errors:
+  - throw `AppError` / `badRequest` / `notFound` / `conflict` from `utils/errors.js`
+  - ZodError → 400 `VALIDATION_ERROR` with details
+  - SQLite UNIQUE violation → 409 `DUPLICATE`
+- DB: `db/connection.js` exports `getDb()`. Pool size is 1, with pragmas `foreign_keys=ON`, WAL and `busy_timeout`. Migrations run on server start.
+- Enums live in `db/enums.js`, the single source of truth for migrations, zod schemas and the UI.
+- JSON columns are stored as text. Use `parseJsonFields` / `serializeJsonFields` from `repositories/helpers.js`.
+- SQLite timestamps are UTC `YYYY-MM-DD HH:MM:SS`. The client parses them with `lib/format.js#parseDbDate`.
+- Crypto: `utils/crypto.js` provides AES-256-GCM `encrypt`/`decrypt` using `TOKEN_ENCRYPTION_KEY` (64 hex characters).
+- Normalisers in `utils/normalize.js`: company name, person name, URL, LinkedIn `/in/` profile, email.
+- Client:
+  - API modules in `src/api/*` (axios instance in `client.js` that normalises errors to `{status, code, message, details}`)
+  - `useAsync` hook and `AsyncBoundary` for loading/error states
+  - UI primitives in `components/ui/index.jsx`
+  - Theme and Toast contexts
+  - Dark mode via the `.dark` class
+- Tests: vitest + supertest. Uses an in-memory DB with a migrate rollback/latest cycle before each test. `test/helpers.js#api` adds the CSRF header automatically.
+
+## Database tables
+- **Profile:** `profile` (single row), `profile_skills`, `profile_experiences` (work/internship), `profile_projects`, `profile_education`, `profile_achievements`, `resume_files`
+- **Jobs:** `companies` (unique `normalized_name`, `domain`), `jobs` (unique `job_url_normalized`), `applications` (unique `job_id`), `application_status_history`, `interviews`
+- **Contacts:** `contacts` (unique `company+linkedin_norm`, `company+email`), `contact_sources`, `job_contacts` (unique `job+contact`, with relevance and confidence scores)
+- **Outreach:** `outreach` (unique `job+contact+channel`), `outreach_versions` (edit history), `message_claims` (guardrail), `outreach_events`, `followups` (unique `outreach+seq`), `email_messages` (unique `idempotency_key`, `gmail_message_id`)
+- **System:** `user_settings` (key/JSON value; defaults in `settingsService`), `oauth_tokens` (encrypted refresh token), `oauth_states` (PKCE), `ai_requests`, `audit_log`
+
+## Milestones
+- [x] **M1 Foundation:**
+  - workspaces, env, logger, security middleware, error handling
+  - all migrations
+  - settings API (daily limit, follow-up days, tone, signature)
+  - dashboard summary counts, integrations status
+  - app shell with sidebar, dark mode, Dashboard and Settings pages, placeholder routes
+  - 11 tests
+- [ ] **M2 Profile & Resume:** multer upload (PDF/DOCX → `unpdf`/`mammoth`), profile CRUD, AI-assisted extraction with review
+- [ ] **M3 Job Intelligence:** ATS (Greenhouse/Lever/Ashby) → JSON-LD → Cheerio → AI structuring, paste input, review and save, company upsert, application auto-created
+- [ ] **M4 Companies & Contacts:** discovery source plugins (job posting, team page, GitHub), manual add, dedupe, verification and approval, ranking
+- [ ] **M5 AI Outreach:** provider interface (`gemini`, `mock`), 6 message types, claim guardrail, composer, versions
+- [ ] **M6 Gmail:** OAuth + PKCE, encrypted token, transactional send with limit and idempotency
+- [ ] **M7 LinkedIn assist + Follow-ups**
+- [ ] **M8 Dashboard:** filters, pipeline, charts
+- [ ] **M9 Hardening and docs**
+
+## Commands
+- `npm run dev` (API on `127.0.0.1:4000`, UI on `localhost:5173` with an `/api` proxy)
+- `npm test`
+- `npm run migrate`
+- `npm run migrate:rollback`
+- `npm run build`
+
+## Known issues / notes
+- lucide-react has no brand icons (no LinkedIn logo). Use generic icons.
+- Installed major versions are newer than older docs describe: zod 4, vitest 5, vite 8, react-router 8 (import from `react-router`, not `react-router-dom`), Express 5 (`req.query` is read-only, so use `req.valid`).
+- Google OAuth apps left in "Testing" mode get refresh tokens that expire after 7 days. Document this in M6.
+- Gemini free tier: Google may use prompts to improve its products, and human reviewers may read them. Show this notice in the UI before sending profile data (M2/M5).
