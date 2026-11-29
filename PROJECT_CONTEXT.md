@@ -217,6 +217,7 @@ All 9 milestones are implemented and tested. The MVP is feature-complete.
 - `npm run build`
 
 ## Known issues / notes
+- **`.npmrc` sets `ignore-scripts=true` on purpose.** better-sqlite3 13.x ships prebuilt binaries in `prebuilds/` and sets `"gypfile": false`, but `npm ci` (npm 10.9) reads package metadata from the lockfile, which doesn't store `gypfile`, so it runs `node-gyp rebuild`. That fails on Windows without a node-gyp-supported Visual Studio. With scripts ignored, the loader (`lib/binding.js`) uses `prebuilds/<platform>-<arch>.node`. No current dependency needs an install script. If one ever does, run `npm rebuild <pkg> --ignore-scripts=false`. Don't leave a compiled `node_modules/better-sqlite3/build/` lying around: the loader prefers it over the prebuilt binary.
 - lucide-react has no brand icons (no LinkedIn logo). Use generic icons.
 - Installed major versions are newer than older docs describe: zod 4, vitest 5, vite 8, react-router 8 (import from `react-router`, not `react-router-dom`), Express 5 (`req.query` is read-only, so use `req.valid`).
 - Google OAuth apps left in "Testing" mode get refresh tokens that expire after 7 days. This is documented in `docs/GMAIL_SETUP.md`, along with the production/unverified option. The real Google flow has not been run here (no credentials); it is covered by tests with a fake Google.

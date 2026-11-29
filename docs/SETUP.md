@@ -1,9 +1,9 @@
 # Local setup guide (Windows 11, macOS, Linux)
 
 ## 1. Prerequisites
-- **Node.js 22 LTS.** On Windows, install it from nodejs.org.
-  - `better-sqlite3` ships prebuilt binaries for LTS versions.
-  - On a very new non-LTS Node you may need "Visual Studio Build Tools (Desktop development with C++)" so it can compile.
+- **Node.js 22+.** On Windows, install it from nodejs.org.
+  - **No C++ build tools or Visual Studio are needed.** `better-sqlite3` includes prebuilt binaries for Windows, macOS and Linux (x64 and arm64).
+  - The repo's `.npmrc` sets `ignore-scripts=true`, so `npm ci` doesn't try to compile it with node-gyp.
 - Git and VS Code.
 - No Docker, no database server and no local LLM are required. The app uses about 150 MB of RAM.
 
@@ -78,7 +78,7 @@ npm test
 | Symptom | Fix |
 |---|---|
 | `Invalid environment configuration` | Fix the variable named in the message (often a malformed `TOKEN_ENCRYPTION_KEY`) |
-| `better-sqlite3` install fails on Windows | Use Node 22 LTS, or install VS Build Tools |
+| `npm ci` runs `node-gyp` / asks for Visual Studio | Make sure the repo's `.npmrc` (`ignore-scripts=true`) is present and that you run npm from the repo root. Check it with `npm config get ignore-scripts`, which should print `true`. |
 | "AI provider not configured" | Set `GEMINI_API_KEY` and restart |
 | Gemini `429` / quota | You hit the free-tier limit; wait (daily quotas reset at midnight Pacific) or switch `GEMINI_MODEL` |
 | Gmail asks to reconnect weekly | Your OAuth app is in "Testing" mode; see GMAIL_SETUP.md |
