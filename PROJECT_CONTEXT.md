@@ -183,7 +183,31 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - Filters: `company_id`, `search`, `application_status`, `outreach_status`, `channel`, `from`, `to`. Job filters scope everything; outreach filters scope outreach-derived numbers; dates apply to each metric's own date.
   - Client: filter row, 11 KPI tiles linking to their pages, and the `BarList` component (single-hue CSS bars rendered as a table, so they're accessible; hover title) for the pipeline and funnel (with reply rate). Checked in light and dark mode and at 390px width.
   - 70 server tests
-- [ ] **M9 Hardening and docs**
+- [x] **M9 Hardening and docs:**
+  - access log (method, path, status, ms only)
+  - stricter 20/min rate limit on AI and fetch endpoints
+  - `npm start` serves `client/dist` from Express (single port; set `CLIENT_ORIGIN=http://localhost:4000`)
+  - theme script moved to `client/public/theme.js` so Helmet's CSP allows it; checked with no console errors
+  - client unit tests (`client/src/lib/__tests__`)
+  - `docs/SETUP.md` (Windows guide, env table, troubleshooting) and README rewritten
+  - `GEMINI_MODEL` defaults to the `gemini-flash-latest` alias, because some sources report that Gemini 2.5 models were retired in Oct 2026 (unconfirmed)
+  - `npm audit`: 0 vulnerabilities
+  - totals: 70 server tests + 6 client tests
+
+## Current state (end of first build session, 2026-11-29)
+All 9 milestones are implemented and tested. The MVP is feature-complete.
+
+**Not yet verified against real services (no credentials in the build environment):**
+- Gemini calls: the request format follows the REST `generateContent` docs; verify on first use.
+- Google OAuth and Gmail sending: built from Google's documented endpoints and tested against a fake Google; do a first real send to yourself.
+- GitHub and ATS APIs: tested with fakes.
+
+**Possible next steps:**
+- Frontend component tests (React Testing Library) for the composer and follow-up flows.
+- More ATS adapters (SmartRecruiters, Workable), and an engineering-blog author source for discovery.
+- Optional Gmail read-only scope for reply detection. It needs an extra, restricted scope; discuss with the user first.
+- A CSV export of applications and outreach.
+- Timezone-consistent interview time comparison: `scheduled_at` is stored as local `YYYY-MM-DDTHH:MM` and compared lexically with SQLite local time.
 
 ## Commands
 - `npm run dev` (API on `127.0.0.1:4000`, UI on `localhost:5173` with an `/api` proxy)
