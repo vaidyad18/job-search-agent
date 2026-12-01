@@ -77,7 +77,8 @@ describe('LinkedIn profiles via search', () => {
     const job = await makeJob();
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'] });
     expect(res.status).toBe(200);
-    expect(net.calls.serper.every((q) => q.startsWith('site:linkedin.com/in "') && q.endsWith('"Acme"'))).toBe(true);
+    expect(net.calls.serper.every((q) => q.startsWith('site:linkedin.com/in "') && q.includes('"Acme"'))).toBe(true);
+    expect(net.calls.serper.length).toBeGreaterThanOrEqual(10); // many role/seniority variations
     expect(net.calls.urls.some((u) => /linkedin\.com/.test(u))).toBe(false); // LinkedIn itself is never fetched
     const linked = res.body.contacts.linked;
     expect(linked.map((c) => c.full_name).sort()).toEqual(['Priya Rao', 'Ravi Kumar', 'Sara Lee']);

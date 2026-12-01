@@ -37,11 +37,11 @@ export const contactListQuery = z.object({
   search: optStr(200),
 });
 
-export const DISCOVERY_SOURCE_KEYS = ['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'web_search'];
+export const DISCOVERY_SOURCE_KEYS = ['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'web_search', 'email_search'];
 export const discoverSchema = z.object({
-  sources: z.array(z.enum(DISCOVERY_SOURCE_KEYS)).min(1).default(['job_posting', 'linkedin_search', 'team_page', 'blog', 'github']),
+  sources: z.array(z.enum(DISCOVERY_SOURCE_KEYS)).min(1).default(['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'email_search']),
   include_excluded: z.boolean().default(false), // CEOs, CTOs, founders, HR, sales/marketing
-  email_lookup: z.boolean().default(false), // optional Hunter.io lookup (uses provider credits)
+  email_lookup: z.boolean().default(false), // optional email-finder providers (Hunter / Tomba; uses their credits)
   ai_rank: z.boolean().default(true),
 });
 

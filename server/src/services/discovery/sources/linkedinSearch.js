@@ -6,21 +6,22 @@ import { normalizeLinkedInProfile, normalizeCompanyName } from '../../../utils/n
  * Only the search engine's result title/snippet is used; linkedin.com is never requested,
  * no login/session is used, and nothing on LinkedIn is automated.
  */
-const ROLE_QUERIES = {
-  1: ['Engineering Manager', 'Software Engineering Manager', 'Technical Lead', 'Team Lead', 'Hiring Manager'],
-  2: ['Senior Software Engineer', 'SDE II', 'Software Engineer II'],
-  3: ['Software Engineer I', 'SDE I', 'Associate Software Engineer'],
-};
-const CATEGORY_ROLE = { backend: 'Backend Engineer', frontend: 'Frontend Engineer', full_stack: 'Full Stack Engineer', mobile: 'Mobile Engineer', data: 'Data Engineer', machine_learning: 'Machine Learning Engineer', devops: 'Site Reliability Engineer', qa: 'SDET' };
+// Ordered by outreach priority: managers → leads → senior → SDE II → area engineers → SDE I.
+const ROLE_QUERIES = [
+  'Engineering Manager', 'Hiring Manager', 'Technical Lead', 'Senior Software Engineer', 'SDE II', 'Software Engineering Manager',
+  'Team Lead', 'Software Engineer II', 'Engineering Lead', 'Software Engineer', 'SDE I', 'Associate Software Engineer',
+];
+const CATEGORY_ROLE = { backend: ['Backend Engineer', 'Senior Backend Engineer'], frontend: ['Frontend Engineer', 'Senior Frontend Engineer'], full_stack: ['Full Stack Engineer', 'Senior Full Stack Engineer'], mobile: ['Mobile Engineer'], data: ['Data Engineer'], machine_learning: ['Machine Learning Engineer'], devops: ['Site Reliability Engineer', 'DevOps Engineer'], qa: ['SDET'] };
 
+/** Query variations: role priority list + the job's engineering area (+ team keyword). Capped by SEARCH_MAX_QUERIES. */
 export function buildQueries(job, company) {
   const c = `"${company.name}"`;
-  const roles = [...ROLE_QUERIES[1].slice(0, 3)];
-  if (CATEGORY_ROLE[job.job_category]) roles.push(CATEGORY_ROLE[job.job_category]);
-  roles.push(...ROLE_QUERIES[2]);
-  if (['intern', 'entry', 'mid'].includes(job.seniority_level)) roles.push(...ROLE_QUERIES[3].slice(0, 2));
-  roles.push(...ROLE_QUERIES[1].slice(3));
-  return [...new Set(roles)].map((r) => `site:linkedin.com/in "${r}" ${c}`);
+  const area = CATEGORY_ROLE[job.job_category] || [];
+  const roles = [...ROLE_QUERIES.slice(0, 3), ...area.slice(0, 1), ...ROLE_QUERIES.slice(3, 5), ...area.slice(1), ...ROLE_QUERIES.slice(5)];
+  const qs = [...new Set(roles)].map((r) => `site:linkedin.com/in "${r}" ${c}`);
+  const team = String(job.department || '').split(/[,/&]/)[0].trim();
+  if (team && team.length < 30) qs.splice(2, 0, `site:linkedin.com/in "Engineering Manager" ${c} "${team}"`);
+  return qs;
 }
 
 const NAME_RE = /^[\p{L}][\p{L}'.-]+(?:\s+[\p{L}][\p{L}'.-]*){1,3}$/u;

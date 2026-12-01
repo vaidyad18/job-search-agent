@@ -4,7 +4,7 @@ import { applicationRepository } from '../../repositories/applicationRepository.
 import { companyService } from '../companies/companyService.js';
 import { normalizeUrl } from '../../utils/normalize.js';
 import { notFound, conflict } from '../../utils/errors.js';
-import { extractJob } from './extractionPipeline.js';
+import { extractJob, fetchJobDescription } from './extractionPipeline.js';
 
 async function findDuplicate({ job_url, source_type, ats_job_id }, excludeId) {
   const norm = normalizeUrl(job_url);
@@ -16,6 +16,8 @@ async function findDuplicate({ job_url, source_type, ats_job_id }, excludeId) {
 }
 
 export const jobService = {
+  fetchDescription: (url) => fetchJobDescription(url),
+
   async extract(input) {
     const result = await extractJob(input);
     const dup = await findDuplicate(result.draft);

@@ -3,6 +3,7 @@ import { http, unwrap } from './client.js';
 const clean = (params) => Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== '' && v != null));
 
 export const jobsApi = {
+  fetchDescription: (url) => unwrap(http.post('/jobs/fetch-description', { url }, { timeout: 60_000 })),
   extract: (input) => unwrap(http.post('/jobs/extract', input, { timeout: 120_000 })),
   list: (params) => unwrap(http.get('/jobs', { params: clean(params) })),
   get: (id) => unwrap(http.get(`/jobs/${id}`)),

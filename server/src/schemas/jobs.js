@@ -54,8 +54,10 @@ export const jobCreateSchema = jobFieldsSchema.extend({
 });
 
 export const jobExtractSchema = z
-  .object({ url: optUrl(), text: optStr(60000) })
+  .object({ url: optUrl(), text: optStr(60000), company_name: optStr(200), title: optStr(300) })
   .refine((v) => v.url || (v.text && v.text.length >= 50), 'Provide a job URL or paste at least 50 characters of the job description');
+
+export const jobFetchSchema = z.object({ url: z.string().trim().url().max(2000) });
 
 export const jobListQuery = z.object({
   search: optStr(200),

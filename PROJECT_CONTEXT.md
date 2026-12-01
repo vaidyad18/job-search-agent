@@ -230,6 +230,24 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
 - **UI:** grouped job form with provenance badges and an "N of M fields filled" summary; job detail lists, salary and original JD; discovery table with role/email/LinkedIn filters, email badges, source links, relevance, options and "Rediscover & merge"; contact email status editable; Settings shows search/Hunter status.
 - **Tests:** 87 server (new: `jdExtraction`, `discovery2`) + 6 client.
 
+## Update (2026-12-01): 3-input job creation + provider-free email discovery
+- **Add Job (`client/src/pages/jobs/AddJobPage.jsx`):**
+  - Three inputs: company name, job role, JD. Optional "Fetch" from a URL calls `POST /api/jobs/fetch-description`, which runs the gather pipeline with no AI.
+  - "Extract details" → `POST /api/jobs/extract {text, url?, company_name, title}`. The typed company and title are explicit with confidence 1 and source `user`.
+  - Then a read-only summary with a "Not found" list, an optional "Edit details" (full `JobForm` with badges), and Save.
+  - The job detail page's edit modal is unchanged.
+- **Email discovery** (`services/discovery/emailFinder.js`, `sources/emailSearch.js`):
+  - `email_search` always runs after people sources.
+  - Company-wide and per-person queries (Tavily `include_raw_content`; other providers fetch up to 5 pages).
+  - Only company-domain, non-generic addresses are kept.
+  - Attribution by name pattern or proximity only; hiring mailboxes become an inbox contact.
+  - Status: company-site source → `verified_public`, otherwise `public_unverified`.
+  - Writes `contacts.email_search_note` / `email_searched_at` (migration 8). Discovery also notes "not run" for contacts with no email.
+  - Team pages also read emails printed next to a person's name.
+- **Providers:** `integrations/emailProviders/` holds `hunter` and `tomba` (optional, tried in order, best non-inferred result kept). Env: `TOMBA_API_KEY`, `TOMBA_API_SECRET`, `EMAIL_SEARCH_MAX_QUERIES` (10), `EMAIL_SEARCH_MAX_CONTACTS` (8); `SEARCH_MAX_QUERIES` default raised to 12. `search.many` accepts `{limit, raw}`.
+- **LinkedIn queries:** 12+ role/seniority variations in priority order, plus the job's area and a team keyword.
+- **Tests:** 97 server (new `simpleJobAndEmail.test.js`) + 6 client. The Tomba response parsing has not been checked against the live API.
+
 ## Current state (end of first build session, 2026-11-29)
 All 9 milestones are implemented and tested. The MVP is feature-complete.
 

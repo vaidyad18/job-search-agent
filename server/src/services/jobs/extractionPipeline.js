@@ -101,7 +101,7 @@ async function gather({ url, text }) {
  * Order of trust per field: structured source (ATS / JSON-LD) → deterministic rules on the JD text →
  * AI output that is grounded in the JD → AI/rule classifications (marked "inferred"). Anything else is "not_found".
  */
-export async function extractJob({ url, text }) {
+export async function extractJob({ url, text, company_name, title }) {
   const { base, steps } = await gather({ url, text });
   const warnings = [];
   const jd = base.description;
@@ -113,6 +113,10 @@ export async function extractJob({ url, text }) {
     draft[field] = value;
     meta[field] = { status, confidence, source };
   };
+
+  // 0. What the user typed is authoritative.
+  set('company_name', company_name?.trim(), 'explicit', 1, 'user');
+  set('title', title?.trim(), 'explicit', 1, 'user');
 
   // 1. Structured sources (ATS APIs / JSON-LD).
   const structSrc = base.source_type === 'manual' ? null : base.source_type;
@@ -252,6 +256,12 @@ export async function extractJob({ url, text }) {
   };
   for (const f of Object.keys(JOB_FIELDS)) if (!['title', 'company_name'].includes(f)) result[f] = draft[f] ?? (JOB_FIELDS[f] === 'list' ? [] : null);
   return { draft: result, steps, warnings };
+}
+
+/** URL → JD text (+ title/company if the page states them). No AI; used to pre-fill the 3-field form. */
+export async function fetchJobDescription(url) {
+  const { base, steps } = await gather({ url });
+  return { description: base.description, title: base.title || null, company_name: base.company_name || null, company_website: base.company_website || null, job_url: base.job_url || url, application_url: base.application_url || null, source_type: base.source_type, ats_job_id: base.ats_job_id || null, steps };
 }
 
 const pickDefined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== ''));

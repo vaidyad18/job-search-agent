@@ -11,14 +11,16 @@ import { AppError } from '../../utils/errors.js';
 const siteOf = (q) => q.match(/\bsite:(\S+)/)?.[1] ?? null;
 
 const PROVIDERS = {
-  tavily: async (q, { num }) => {
+  tavily: async (q, { num, raw }) => {
     const site = siteOf(q);
     const data = await requestJson('https://api.tavily.com/search', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.TAVILY_API_KEY}` },
-      body: { query: q.replace(/\bsite:\S+/, '').trim(), max_results: num, search_depth: 'basic', ...(site ? { include_domains: [site.replace(/\/.*$/, '')] } : {}) },
+      body: { query: q.replace(/\bsite:\S+/, '').trim(), max_results: num, search_depth: 'basic', ...(raw ? { include_raw_content: true } : {}), ...(site ? { include_domains: [site.replace(/\/.*$/, '')] } : {}) },
     });
-    return (data?.results || []).filter((r) => !site || r.url.includes(site)).map((r) => ({ title: r.title, url: r.url, snippet: r.content }));
+    return (data?.results || [])
+      .filter((r) => !site || r.url.includes(site))
+      .map((r) => ({ title: r.title, url: r.url, snippet: r.content, content: raw && r.raw_content ? String(r.raw_content).slice(0, 50000) : null }));
   },
   serper: async (q, { num }) => {
     const data = await requestJson('https://google.serper.dev/search', { method: 'POST', headers: { 'X-API-KEY': env.SERPER_API_KEY }, body: { q, num } });
@@ -51,14 +53,15 @@ export const search = {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastCall = Date.now();
     const results = await PROVIDERS[env.SEARCH_PROVIDER](q, { num });
-    return results.filter((r) => r?.url && r?.title).map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.snippet || '') }));
+    return results.filter((r) => r?.url && r?.title).map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.snippet || ''), content: r.content || null }));
   },
 
   /** Run several queries, tolerating individual failures (partial results). */
-  async many(queries, opts) {
+  async many(queries, opts = {}) {
+    const limit = opts.limit ?? env.SEARCH_MAX_QUERIES;
     const results = [];
     const errors = [];
-    for (const q of queries.slice(0, env.SEARCH_MAX_QUERIES)) {
+    for (const q of queries.slice(0, limit)) {
       try {
         results.push({ query: q, items: await this.query(q, opts) });
       } catch (err) {
@@ -66,6 +69,6 @@ export const search = {
         if (['UPSTREAM_RATE_LIMITED', 'SEARCH_NOT_CONFIGURED'].includes(err.code)) break; // don't hammer a limited provider
       }
     }
-    return { results, errors, skipped: Math.max(0, queries.length - env.SEARCH_MAX_QUERIES) };
+    return { results, errors, skipped: Math.max(0, queries.length - limit) };
   },
 };

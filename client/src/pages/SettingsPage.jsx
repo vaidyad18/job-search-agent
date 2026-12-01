@@ -128,7 +128,8 @@ export default function SettingsPage() {
                   <StatusRow label="AI provider" ok={i.ai.configured} detail={`${i.ai.provider} · ${i.ai.model}`} />
                   <StatusRow label="Google OAuth (Gmail)" ok={i.google.configured} detail="Client ID and secret in .env" />
                   <StatusRow label="Web search provider" ok={i.search.configured} detail={`${i.search.provider} · finds public LinkedIn profiles, talks and publications`} />
-                  <StatusRow label="Email lookup (Hunter.io)" ok={i.hunter.configured} detail="Optional; results are labelled verified / unverified / inferred" />
+                  <StatusRow label="Email finder: Hunter.io" ok={i.hunter.configured} detail="Optional — public email search works without it" />
+                  <StatusRow label="Email finder: Tomba.io" ok={i.tomba.configured} detail="Optional alternative provider" />
                   <StatusRow label="GitHub token" ok={i.github.tokenConfigured} detail="Optional: raises GitHub API rate limit" />
                   <StatusRow label="Token encryption key" ok={i.encryption.configured} detail="Required before connecting Gmail" />
                 </>

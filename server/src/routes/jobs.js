@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { validate } from '../middleware/validate.js';
 import { idParam, patchOf } from '../schemas/common.js';
-import { jobCreateSchema, jobExtractSchema, jobFieldsSchema, jobListQuery } from '../schemas/jobs.js';
+import { jobCreateSchema, jobExtractSchema, jobFetchSchema, jobFieldsSchema, jobListQuery } from '../schemas/jobs.js';
 import { jobService } from '../services/jobs/jobService.js';
 import { applicationService } from '../services/applications/applicationService.js';
 import { contactService } from '../services/contacts/contactService.js';
@@ -10,6 +10,7 @@ import { discoverSchema, linkContactSchema } from '../schemas/contacts.js';
 import { z } from 'zod';
 
 const router = Router();
+router.post('/fetch-description', validate({ body: jobFetchSchema }), async (req, res) => res.json(await jobService.fetchDescription(req.valid.body.url)));
 router.post('/extract', validate({ body: jobExtractSchema }), async (req, res) => res.json(await jobService.extract(req.valid.body)));
 router.get('/', validate({ query: jobListQuery }), async (req, res) => res.json(await jobService.list(req.valid.query)));
 router.post('/', validate({ body: jobCreateSchema }), async (req, res) => res.status(201).json(await jobService.create(req.valid.body)));

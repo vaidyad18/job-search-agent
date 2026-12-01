@@ -34,7 +34,7 @@ export function createApp() {
     app.use('/api', rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false }));
     // Stricter limit on endpoints that call the AI provider or fetch external sites (protects free-tier quotas).
     const expensive = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: { code: 'RATE_LIMITED', message: 'Too many AI/fetch requests — wait a minute.' } } });
-    app.use(['/api/jobs/extract', '/api/jobs/:id/discover', '/api/outreach/generate', '/api/outreach/:id/regenerate', '/api/followups/:id/generate', '/api/profile/resumes/:id/extract'], expensive);
+    app.use(['/api/jobs/extract', '/api/jobs/fetch-description', '/api/jobs/:id/discover', '/api/outreach/generate', '/api/outreach/:id/regenerate', '/api/followups/:id/generate', '/api/profile/resumes/:id/extract'], expensive);
   }
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', csrfGuard, apiRoutes);

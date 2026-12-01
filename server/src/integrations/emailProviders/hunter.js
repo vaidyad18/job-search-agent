@@ -1,5 +1,5 @@
-import { env } from '../config/env.js';
-import { requestJson } from '../utils/http.js';
+import { env } from '../../config/env.js';
+import { requestJson } from '../../utils/http.js';
 
 /**
  * Optional Hunter.io email finder (HUNTER_API_KEY). Uses one credit per lookup.
@@ -9,6 +9,8 @@ import { requestJson } from '../utils/http.js';
  *  - no public source (pattern-based guess)                          → inferred (never sendable)
  */
 export const hunter = {
+  name: 'hunter',
+  label: 'Hunter.io',
   configured: () => !!env.HUNTER_API_KEY,
   async findEmail({ domain, fullName }) {
     const [first, ...rest] = fullName.trim().split(/\s+/);

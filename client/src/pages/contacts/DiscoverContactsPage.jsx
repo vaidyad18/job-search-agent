@@ -179,7 +179,9 @@ export default function DiscoverContactsPage() {
                                   <EmailBadge status={c.email_status} />
                                 </>
                               ) : (
-                                <span className="text-zinc-400">—</span>
+                                <span className="block max-w-44 text-xs text-zinc-400" title={c.email_search_note || ''}>
+                                  {c.email_search_note || 'Not searched yet'}
+                                </span>
                               )}
                             </td>
                             <td className="px-3 py-3 text-xs">
@@ -259,8 +261,12 @@ export default function DiscoverContactsPage() {
                     <label className="flex items-start gap-2">
                       <input type="checkbox" className="mt-1" checked={opts.email_lookup} disabled={!meta.email_lookup.configured} onChange={(e) => setOpts((o) => ({ ...o, email_lookup: e.target.checked }))} />
                       <span>
-                        Look up emails (Hunter.io)
-                        <span className="block text-xs text-zinc-500">{meta.email_lookup.configured ? 'Uses credits; top 5 contacts without email' : 'HUNTER_API_KEY not set'}</span>
+                        Email-finder providers (optional)
+                        <span className="block text-xs text-zinc-500">
+                          {meta.email_lookup.configured
+                            ? `${meta.email_lookup.providers.filter((p) => p.configured).map((p) => p.label).join(', ')} · uses credits; top 5 without email`
+                            : 'Not configured — public email search still runs'}
+                        </span>
                       </span>
                     </label>
                     <label className="flex items-start gap-2">

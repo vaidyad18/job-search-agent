@@ -31,8 +31,9 @@ Copy-Item .env.example .env
 | `GITHUB_TOKEN` | Optional | A fine-grained token with **no permissions** is enough. It raises the GitHub API limit from 60 to 5,000 requests/hour. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Gmail sending | See [GMAIL_SETUP.md](GMAIL_SETUP.md) |
 | `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`) or `google_cse` (`GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID`). Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
-| `SEARCH_MAX_QUERIES` | Optional | Queries per discovery run (default 8) |
-| `HUNTER_API_KEY` | Optional | Email lookup for the top contacts. Uses Hunter credits; only runs when you tick it. |
+| `SEARCH_MAX_QUERIES` | Optional | People-search queries per discovery run (default 12) |
+| `EMAIL_SEARCH_MAX_QUERIES` / `EMAIL_SEARCH_MAX_CONTACTS` | Optional | Public email search per run (defaults 10 queries / 8 contacts) |
+| `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder providers, tried in that order when you tick "Email-finder providers". Neither is required. |
 | `HOST` / `PORT` | Optional | The API binds to `127.0.0.1:4000` by default. Keep it on localhost. |
 | `CLIENT_ORIGIN` | Optional | `http://localhost:5173` for `npm run dev`. Set it to `http://localhost:4000` when using `npm start`. |
 
@@ -76,7 +77,27 @@ Pick one provider. Free tiers change often, so check each pricing page before si
 | **Brave Search API** | Monthly credit; a card may be required | The old free plan has ended |
 | **Google Programmable Search** | Free daily quota | Closed to new customers; only usable if you already have it |
 
-Each discovery run makes at most `SEARCH_MAX_QUERIES` queries (default 8). A query that fails or is rate-limited is reported, and the other sources still run.
+Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
+
+### How emails are found (no paid provider needed)
+1. **Company-wide searches** such as `"@acme.com" "Acme" "engineering manager"`, `"@acme.com" careers`, `site:acme.com "@acme.com"`.
+2. **Per-person searches** for the top contacts without an email, such as `"Priya Rao" "@acme.com"`.
+3. **Reading the pages:** Tavily returns page text directly. With other providers, up to 5 promising pages are fetched, respecting robots.txt.
+4. **Rules:**
+   - Only addresses on the company's domain are kept.
+   - Generic addresses (info@, support@ and similar) are ignored.
+   - An address is attached to a person only if it matches their name (first.last, flast and so on) or appears right next to it.
+   - Nothing is guessed or generated.
+5. **Status:**
+   - Published on the company's own site → **Verified public**.
+   - Found elsewhere → **Public, unverified** (confirm it yourself to make it sendable).
+   - Provider pattern guesses → **Inferred** (never sendable).
+6. **Explanations:** every contact without an email gets a note saying what was searched.
+
+### Optional email-finder providers
+These are only needed if you want more coverage. Check each signup page; some require a business email.
+- **Hunter.io:** limited free monthly searches.
+- **Tomba.io:** its free plan reportedly includes API access.
 
 ## 7. Data and backups
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.

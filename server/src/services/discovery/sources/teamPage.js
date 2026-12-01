@@ -2,6 +2,7 @@ import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { jsonLdPeople, aiPeople, linkedInNear, evidenceAround } from '../people.js';
 import { publicEmailStatus } from '../email.js';
+import { emailsNearName, emailMatchesName } from '../emailFinder.js';
 
 const PATHS = ['/team', '/about', '/about-us', '/people', '/our-team', '/company', '/leadership', '/company/team'];
 const MAX_PAGES = 3;
@@ -36,6 +37,8 @@ export default {
       for (const p of ai.people) if (!people.some((x) => x.full_name.toLowerCase() === p.full_name.toLowerCase())) people.push(p);
       for (const p of people) {
         const linkedin_url = p.linkedin_url || linkedInNear(page.body, p.full_name, people.map((x) => x.full_name));
+        // An email printed next to this person's name (or matching their name) on the company's own page.
+        if (!p.email) p.email = emailsNearName(text, p.full_name, company.domain, 120).find((e) => emailMatchesName(e, p.full_name) || people.length === 1) || null;
         candidates.push({
           ...p,
           linkedin_url,

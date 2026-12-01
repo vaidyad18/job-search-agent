@@ -17,9 +17,11 @@ A personal, local-first AI job-search assistant:
 | Area | What it does |
 |---|---|
 | **Profile & Resume** | Upload a PDF, DOCX or TXT resume. Text is extracted locally, with optional AI-assisted import that you review item by item. You can edit skills, experience, projects, education, achievements and preferences. |
+| **Add a job in 3 inputs** | Company name + job role + job description (pasted, or fetched from a URL). Everything else is extracted, and you can optionally edit the full details before saving. |
 | **Job intelligence** | Paste a URL (Greenhouse, Lever, Ashby, career pages) or the JD text, and about 25 fields are filled in for review: title, company, responsibilities, required/preferred skills, tech stack, experience, seniority, work mode, location, salary, qualifications, education, benefits, apply URL and hiring contacts. Sources in order: ATS APIs → JSON-LD → section parsing and text rules → Gemini. Every AI value is checked against the JD text. Each field is labelled *In JD*, *Inferred* or *Not found* with a confidence score. The original JD is kept. Fetches respect robots.txt. LinkedIn, Naukri and Indeed are paste-only. |
 | **Companies** | Deduplicated by domain and normalized name, and shared across jobs. |
 | **Contact discovery** | Plugin sources: public LinkedIn profiles via a search API (no LinkedIn access), company team pages, engineering-blog authors, GitHub org members and contributors (company-affiliated only), conference/publication pages, the job posting, and an optional Hunter email lookup. Targets engineering managers, tech leads, senior engineers and SDE II/I. CEOs, CTOs, founders, HR and sales are excluded unless you opt in. Deduplicated by LinkedIn URL, email and name; re-running merges and never downgrades confirmed data. |
+| **Email discovery** | Works without any paid provider: company-wide and per-person web searches for published `@company-domain` addresses, plus team pages, blogs and GitHub. Strict domain and name attribution; nothing is guessed. Each contact without an email shows why. Hunter and Tomba are optional extras. |
 | **Email verification** | Each email is labelled *Verified public* (published by the company on its own domain), *Public, unverified*, *Inferred pattern* (never sendable) or *Confirmed by you*. Only verified or confirmed emails of approved contacts can be sent to. |
 | **Ranking** | Rule score (role priority, team match, seniority match, hiring responsibility, source reliability), optionally blended with Gemini relevance analysis. Each contact gets a readable reason. |
 | **AI outreach** | Cold email, referral request, recruiter outreach, hiring-manager message, LinkedIn connection note, LinkedIn follow-up. Tone control, regenerate with instructions, full version history. |
@@ -67,7 +69,7 @@ On Windows, see **[docs/SETUP.md](docs/SETUP.md)** for the full guide (Windows c
 | Gmail API | Free | Unverified personal OAuth apps in "Testing" mode need reconnecting every 7 days (see GMAIL_SETUP.md). |
 | GitHub REST API | Free | 60 requests/hr without a token, 5,000 with a free token. |
 | Web search (Tavily / Serper / Brave / Google CSE) | Optional; free credits vary | Needed for LinkedIn-profile and web discovery. See docs/SETUP.md. |
-| Hunter.io | Optional; limited free credits | Email lookup. Pattern guesses are labelled "inferred" and never sent to. |
+| Hunter.io / Tomba.io | Optional; limited free credits | Email-finder providers. Pattern guesses are labelled "inferred" and never sent to. |
 | Greenhouse / Lever / Ashby job-board APIs | Free, public | |
 
 **Known limitation:** without a search provider, discovery relies on company-owned pages and GitHub, which rarely list engineers at large companies. With one, expect several current engineers and managers per company. Their professional emails are usually *not* public, so many contacts will be LinkedIn-only unless you confirm an email yourself.

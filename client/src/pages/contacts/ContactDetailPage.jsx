@@ -100,6 +100,7 @@ export default function ContactDetailPage() {
                   )}
                 </Row>
                 <Row label="Email">
+                  {!c.email && c.email_search_note && <span className="text-xs text-zinc-500">{c.email_search_note}</span>}
                   {c.email && (
                     <span className="flex flex-wrap items-center gap-2">
                       {c.email} <EmailBadge status={c.email_status} />
