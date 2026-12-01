@@ -14,6 +14,20 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, optionLabel } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 
+const DETAIL_LISTS = [
+  ['key_requirements', 'Key requirements'],
+  ['responsibilities', 'Responsibilities'],
+  ['qualifications', 'Qualifications'],
+  ['education_requirements', 'Education'],
+  ['benefits', 'Benefits'],
+];
+
+function formatSalary(j) {
+  if (j.salary_min == null && j.salary_max == null) return null;
+  const f = (n) => (n == null ? '?' : Number(n).toLocaleString());
+  return `${j.salary_currency || ''} ${f(j.salary_min)}${j.salary_max != null && j.salary_max !== j.salary_min ? ` – ${f(j.salary_max)}` : ''}${j.salary_period ? ` / ${j.salary_period}` : ''}`.trim();
+}
+
 function Meta({ label, children }) {
   if (!children) return null;
   return (
@@ -98,6 +112,9 @@ export default function JobDetailPage() {
                     <Meta label="Workplace">{job.workplace_type && optionLabel(WORKPLACE_TYPES, job.workplace_type)}</Meta>
                     <Meta label="Department">{job.department}</Meta>
                     <Meta label="Experience">{job.experience_text}</Meta>
+                    <Meta label="Seniority">{job.seniority_level && humanize(job.seniority_level)}</Meta>
+                    <Meta label="Category">{job.job_category && humanize(job.job_category)}</Meta>
+                    <Meta label="Salary">{formatSalary(job)}</Meta>
                     <Meta label="Source">{humanize(job.source_type)}</Meta>
                   </dl>
                   {(job.required_skills.length > 0 || job.nice_to_have_skills.length > 0) && (
@@ -142,9 +159,48 @@ export default function JobDetailPage() {
                   </div>
                 </div>
               </Card>
+              {DETAIL_LISTS.some(([k]) => job[k]?.length > 0) && (
+                <Card>
+                  <CardHeader title="Requirements & details" />
+                  <div className="grid gap-5 p-5 sm:grid-cols-2">
+                    {DETAIL_LISTS.filter(([k]) => job[k]?.length > 0).map(([k, label]) => (
+                      <div key={k}>
+                        <div className="label">{label}</div>
+                        <ul className="list-disc space-y-1 pl-4 text-sm text-zinc-700 dark:text-zinc-300">
+                          {job[k].map((x, i) => (
+                            <li key={i}>{x}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                    {job.tech_stack?.length > 0 && (
+                      <div>
+                        <div className="label">Tech stack</div>
+                        <p className="text-sm">{job.tech_stack.join(', ')}</p>
+                      </div>
+                    )}
+                    {job.hiring_contacts?.length > 0 && (
+                      <div>
+                        <div className="label">Hiring contacts named in the JD</div>
+                        <ul className="space-y-1 text-sm">
+                          {job.hiring_contacts.map((h, i) => (
+                            <li key={i}>{[h.name, h.title, h.email].filter(Boolean).join(' · ')}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              )}
               <Card>
                 <CardHeader title="Job description" />
                 <div className="p-5 text-sm leading-relaxed whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{job.description || 'No description.'}</div>
+                {job.original_description && job.original_description !== job.description && (
+                  <details className="border-t border-zinc-200 px-5 py-3 text-sm dark:border-zinc-800">
+                    <summary className="cursor-pointer text-zinc-500">Original job description (as extracted)</summary>
+                    <div className="mt-3 whitespace-pre-wrap text-zinc-600 dark:text-zinc-400">{job.original_description}</div>
+                  </details>
+                )}
               </Card>
             </div>
             <Card className="h-fit">

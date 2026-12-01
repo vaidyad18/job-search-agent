@@ -73,3 +73,18 @@ export function suggestType(role, channel) {
   if (['hiring_manager', 'engineering_manager'].includes(role)) return 'hiring_manager';
   return 'referral_request';
 }
+
+export const SENIORITY_LEVELS = ['intern', 'entry', 'mid', 'senior', 'staff', 'principal', 'lead', 'manager', 'director'];
+export const JOB_CATEGORIES = ['backend', 'frontend', 'full_stack', 'mobile', 'data', 'machine_learning', 'devops', 'qa', 'security', 'software_engineering', 'other'];
+export const EMAIL_STATUS = {
+  verified_public: { label: 'Verified public email', short: 'Verified', tone: 'green', hint: 'Published by the company on its own site/posting' },
+  user_confirmed: { label: 'Confirmed by you', short: 'Confirmed', tone: 'blue', hint: 'You entered or confirmed this email' },
+  public_unverified: { label: 'Public, unverified', short: 'Unverified', tone: 'amber', hint: 'Publicly listed, but not confirmed — confirm before sending' },
+  inferred: { label: 'Inferred pattern', short: 'Inferred', tone: 'red', hint: 'Guessed from a pattern — never used for sending' },
+  none: { label: 'No email', short: 'None', tone: 'gray', hint: 'No email available' },
+};
+export const ROLE_LEVEL_LABELS = {
+  engineering_manager: 'Engineering manager', hiring_manager: 'Hiring manager', tech_lead: 'Tech lead', engineering_director: 'Engineering director',
+  senior_engineer: 'Senior engineer', engineer_ii: 'SDE II', engineer: 'Engineer', recruiter: 'Recruiter', engineer_i: 'SDE I',
+  talent_acquisition: 'Talent acquisition', other: 'Other', executive: 'Executive', hr: 'HR', sales_marketing: 'Sales / marketing',
+};

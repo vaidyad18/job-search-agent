@@ -1,6 +1,6 @@
 import { ExternalLink, Mail } from 'lucide-react';
 import { Badge } from '../ui/index.jsx';
-import { VERIFICATION, REVIEW } from '../../lib/constants.js';
+import { VERIFICATION, REVIEW, EMAIL_STATUS } from '../../lib/constants.js';
 
 export const VerificationBadge = ({ status }) => (
   <Badge tone={VERIFICATION[status]?.tone} className="cursor-help" >
@@ -36,5 +36,14 @@ export function ContactLinks({ contact }) {
         </span>
       )}
     </div>
+  );
+}
+
+export function EmailBadge({ status }) {
+  const s = EMAIL_STATUS[status] || EMAIL_STATUS.none;
+  return (
+    <span title={s.hint}>
+      <Badge tone={s.tone}>{s.short}</Badge>
+    </span>
   );
 }

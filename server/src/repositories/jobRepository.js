@@ -1,7 +1,7 @@
 import { getDb } from '../db/connection.js';
 import { parseJsonFields, serializeJsonFields } from './helpers.js';
 
-const JSON_FIELDS = ['required_skills', 'nice_to_have_skills', 'raw_extraction'];
+const JSON_FIELDS = ['required_skills', 'nice_to_have_skills', 'raw_extraction', 'responsibilities', 'qualifications', 'education_requirements', 'tech_stack', 'key_requirements', 'benefits', 'hiring_contacts', 'field_meta'];
 const parse = (r) => parseJsonFields(r, JSON_FIELDS);
 
 function baseQuery(db) {
@@ -25,7 +25,7 @@ export const jobRepository = {
     if (status) q.where('a.status', status);
     if (company_id) q.where('j.company_id', company_id);
     return (await q).map((r) => {
-      const { description, raw_extraction, ...rest } = parse(r);
+      const { description, original_description, raw_extraction, field_meta, ...rest } = parse(r);
       return rest;
     });
   },

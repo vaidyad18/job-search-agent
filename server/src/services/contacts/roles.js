@@ -1,40 +1,76 @@
-/** Classify a designation into a role category (rule-based, transparent). */
-export function classifyRole(designation) {
-  const d = String(designation || '').toLowerCase();
-  if (!d) return 'other';
-  if (/recruit|sourcer|sourcing/.test(d)) return 'recruiter';
-  if (/talent|people partner|\bhr\b|human resources|people operations|hrbp/.test(d)) return 'talent_acquisition';
-  if (/hiring manager/.test(d)) return 'hiring_manager';
-  if (/(engineering|development|software|technology|tech) manager|manager,? (engineering|software)|head of (engineering|technology|platform|backend|frontend)|director.*(engineering|technology)|vp.*engineering|\bcto\b|chief technology/.test(d))
-    return 'engineering_manager';
-  if (/tech(nical)? lead|team lead|lead (software |backend |frontend )?(engineer|developer)|staff|principal|architect/.test(d)) return 'tech_lead';
-  if (/(senior|sr\.?) .*(engineer|developer|sde)|sde[- ]?(ii|iii|2|3)/.test(d)) return 'senior_engineer';
-  if (/engineer|developer|\bsde\b|programmer|scientist/.test(d)) return 'engineer';
+/**
+ * Role classification from a designation (deterministic, transparent).
+ * role_level is fine-grained; role_category is the coarse enum stored on contacts (kept for compatibility).
+ */
+const RULES = [
+  // Excluded by default (checked first so "CTO" never becomes an engineering manager)
+  ['executive', /\b(ceo|cto|cfo|coo|cio|cpo|chief\b|co-?founder|founder|managing director|president|chairman|chairperson|owner|partner at)\b/],
+  ['hr', /\b(hr|human resources?|people (ops|operations|partner|team)|hrbp|hr business partner|payroll|employee experience)\b/],
+  ['sales_marketing', /\b(sales|marketing|account executive|account manager|business development|bdr|sdr|growth|seo|brand|customer success|partnerships?)\b/],
+  // Recruiting (allowed)
+  ['recruiter', /\b(technical recruiter|tech recruiter|engineering recruiter|recruit(er|ing)|sourcer|sourcing)\b/],
+  ['talent_acquisition', /\btalent (acquisition|partner)\b/],
+  // Priority 1
+  ['hiring_manager', /\bhiring manager\b/],
+  ['engineering_director', /\b(director|vp|vice president|head)\b.*\b(engineering|technology|software|platform)\b|\b(engineering|technology) director\b/],
+  ['engineering_manager', /\b(engineering|development|software|technology|tech|dev|platform|backend|frontend|mobile|qa|data) manager\b|\bmanager,? (engineering|software|development)\b|\bem\b/],
+  ['tech_lead', /\b(tech(nical)? lead|team lead|engineering lead|lead (software |backend |frontend |full[- ]?stack )?(engineer|developer)|staff (software )?engineer|principal (software )?engineer|architect)\b/],
+  // Priority 2
+  ['senior_engineer', /\b(senior|sr\.?) (software |backend |frontend |full[- ]?stack |mobile |data |platform |devops |site reliability |ml |machine learning )?(engineer|developer|sde)\b|\b(sde|swe|software engineer)[- ]?(iii|3)\b/],
+  ['engineer_ii', /\b(sde|swe|software (development )?engineer|engineer|developer)[- ]?(ii|2)\b|\bsoftware development engineer ii\b/],
+  // Priority 3
+  ['engineer_i', /\b(sde|swe|software (development )?engineer|engineer|developer)[- ]?(i|1)\b|\b(associate|junior|jr\.?|graduate|trainee) (software )?(engineer|developer)\b|\bsde-?1\b/],
+  ['engineer', /\b(engineer|developer|sde|swe|programmer|scientist)\b/],
+];
+
+export const ROLE_LEVELS = {
+  engineering_manager: { priority: 1, label: 'Engineering manager', category: 'engineering_manager' },
+  hiring_manager: { priority: 1, label: 'Hiring manager', category: 'hiring_manager' },
+  tech_lead: { priority: 1, label: 'Tech lead', category: 'tech_lead' },
+  engineering_director: { priority: 2, label: 'Engineering director', category: 'engineering_manager' },
+  senior_engineer: { priority: 2, label: 'Senior engineer', category: 'senior_engineer' },
+  engineer_ii: { priority: 2, label: 'SDE II / Engineer II', category: 'engineer' },
+  engineer: { priority: 2, label: 'Engineer', category: 'engineer' },
+  recruiter: { priority: 2, label: 'Recruiter', category: 'recruiter' },
+  engineer_i: { priority: 3, label: 'SDE I / Engineer I', category: 'engineer' },
+  talent_acquisition: { priority: 3, label: 'Talent acquisition', category: 'talent_acquisition' },
+  other: { priority: 4, label: 'Other', category: 'other' },
+  executive: { priority: 9, label: 'Executive', category: 'other', excluded: true },
+  hr: { priority: 9, label: 'HR', category: 'other', excluded: true },
+  sales_marketing: { priority: 9, label: 'Sales / marketing', category: 'other', excluded: true },
+};
+
+export function classifyLevel(designation) {
+  const d = ` ${String(designation || '').toLowerCase()} `;
+  if (!d.trim()) return 'other';
+  for (const [level, re] of RULES) if (re.test(d)) return level;
   return 'other';
 }
 
-/** Base relevance for outreach on a job application. */
-export const ROLE_WEIGHT = {
-  recruiter: 0.9,
-  talent_acquisition: 0.8,
-  hiring_manager: 0.9,
-  engineering_manager: 0.85,
-  tech_lead: 0.7,
-  senior_engineer: 0.6,
-  engineer: 0.5,
-  other: 0.2,
-};
+export const isExcludedLevel = (level) => !!ROLE_LEVELS[level]?.excluded;
+export const levelPriority = (level) => ROLE_LEVELS[level]?.priority ?? 4;
+
+/** Coarse role_category (existing enum). */
+export function classifyRole(designation) {
+  return ROLE_LEVELS[classifyLevel(designation)].category;
+}
 
 export const ROLE_REASON = {
-  recruiter: 'Recruiter — usually screens candidates and can route your application',
-  talent_acquisition: 'Talent acquisition / HR — involved in hiring pipelines',
+  engineering_manager: 'Engineering manager — likely owns or influences hiring for the team',
   hiring_manager: 'Hiring manager — decides on candidates for the role',
-  engineering_manager: 'Engineering leader — likely owns or influences hiring for engineering roles',
-  tech_lead: 'Technical lead — often interviews candidates and can refer',
-  senior_engineer: 'Senior engineer — can share team context and may refer',
+  tech_lead: 'Technical lead — usually interviews candidates and can refer',
+  engineering_director: 'Engineering leadership — can route you to the right team',
+  senior_engineer: 'Senior engineer — can share team context and refer',
+  engineer_ii: 'Engineer (SDE II level) — peer on the team, can refer',
   engineer: 'Engineer at the company — can share context and may refer',
+  recruiter: 'Recruiter — screens candidates and can route your application',
+  engineer_i: 'Engineer (SDE I level) — can share context and may refer',
+  talent_acquisition: 'Talent acquisition — involved in hiring pipelines',
   other: 'Works at the company; role relevance unclear',
+  executive: 'Executive — excluded by default (rarely the right first contact)',
+  hr: 'HR — excluded by default',
+  sales_marketing: 'Sales / marketing — excluded by default',
 };
 
-/** Source-based confidence that the person/details are accurate. */
-export const SOURCE_CONFIDENCE = { manual: 1, job_posting: 0.9, team_page: 0.75, company_website: 0.75, blog: 0.65, github: 0.6, search_api: 0.5 };
+/** Source-based confidence that the person and their details are accurate and current. */
+export const SOURCE_CONFIDENCE = { manual: 1, job_posting: 0.9, team_page: 0.8, company_website: 0.8, blog: 0.7, github: 0.6, search_api: 0.6 };

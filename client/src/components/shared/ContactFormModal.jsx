@@ -4,7 +4,7 @@ import Modal from './Modal.jsx';
 import { FormFields, fieldErrors, toFormValue, fromFormValue } from './FormFields.jsx';
 import { contactsApi } from '../../api/contacts.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { ROLE_LABELS, VERIFICATION } from '../../lib/constants.js';
+import { ROLE_LABELS, VERIFICATION, EMAIL_STATUS } from '../../lib/constants.js';
 
 const FIELDS = [
   { name: 'full_name', label: 'Full name', required: true },
@@ -12,12 +12,14 @@ const FIELDS = [
   { name: 'linkedin_url', label: 'LinkedIn profile URL', placeholder: 'https://www.linkedin.com/in/…', wide: true },
   { name: 'email', label: 'Professional email', hint: 'Only add an email you know is correct — never a guessed pattern.' },
   { name: 'department', label: 'Department' },
+  { name: 'location', label: 'Location' },
   { name: 'role_category', label: 'Role (auto-detected if empty)', type: 'select', options: Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })) },
   { name: 'notes', label: 'Notes', type: 'textarea', rows: 3 },
 ];
 const EDIT_FIELDS = [
   ...FIELDS,
-  { name: 'verification_status', label: 'Email / info verification', type: 'select', required: true, options: Object.entries(VERIFICATION).map(([value, v]) => ({ value, label: v.label })) },
+  { name: 'email_status', label: 'Email status', type: 'select', required: true, hint: 'Only “Verified public email” or “Confirmed by you” can be used for sending.', options: Object.entries(EMAIL_STATUS).map(([value, v]) => ({ value, label: v.label })) },
+  { name: 'verification_status', label: 'Profile details verification', type: 'select', required: true, options: Object.entries(VERIFICATION).map(([value, v]) => ({ value, label: v.label })) },
 ];
 
 /** Create (companyId + optional jobId) or edit (contact) a contact. */

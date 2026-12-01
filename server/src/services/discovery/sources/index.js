@@ -1,11 +1,14 @@
 import jobPosting from './jobPosting.js';
+import linkedinSearch from './linkedinSearch.js';
 import teamPage from './teamPage.js';
+import blog from './blog.js';
 import github from './github.js';
+import webSearch from './webSearch.js';
 
 /**
- * Discovery source registry. A source is { type, label, discover({ job, company }) → { candidates, notes } }.
- * Candidates: { full_name, designation?, department?, linkedin_url?, email?, github_username?, notes?,
- *               verification_status, source: { type, url, evidence, fields } }.
- * To add a source, create a module here and register it.
+ * Discovery source registry. A source is { type, label, needsSearch?, discover({ job, company, options }) → { candidates, notes, partial? } }.
+ * Candidate: { full_name, designation?, department?, location?, linkedin_url?, email?, email_status?, github_username?, notes?,
+ *              verification_status, confidence?, source: { type (contact_sources.source_type), url, evidence, fields } }.
+ * To add a provider, create a module here and register it (and add its key to DISCOVERY_SOURCE_KEYS in schemas/contacts.js).
  */
-export const DISCOVERY_SOURCES = Object.fromEntries([jobPosting, teamPage, github].map((s) => [s.type, s]));
+export const DISCOVERY_SOURCES = Object.fromEntries([jobPosting, linkedinSearch, teamPage, blog, github, webSearch].map((s) => [s.type, s]));

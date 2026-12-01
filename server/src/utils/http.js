@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import robotsParser from 'robots-parser';
 import { AppError } from './errors.js';
+import { env } from '../config/env.js';
 
 export const USER_AGENT = 'JobOutreachAgent/0.1 (personal job-search assistant; respects robots.txt)';
 const MAX_BYTES = 3 * 1024 * 1024;
@@ -101,4 +102,43 @@ export async function fetchJson(raw, { timeoutMs = 15000, headers = {} } = {}) {
   if (res.status === 404) return null;
   if (!res.ok) throw new AppError(422, `${url.hostname} returned HTTP ${res.status}`, { code: 'FETCH_FAILED', details: { status: res.status } });
   return JSON.parse(await readLimited(res));
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, env.isTest ? 0 : ms));
+
+/**
+ * JSON request to a public API with timeout and one retry on 429/5xx/network errors.
+ * Throws AppError with details.status. Secrets belong in headers, never in error messages.
+ */
+export async function requestJson(raw, { method = 'GET', headers = {}, body, timeoutMs = 12000, retries = 1 } = {}) {
+  const url = await assertPublicUrl(raw);
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetchImpl(url.href, {
+        method,
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      if (attempt < retries) {
+        await sleep(800 * (attempt + 1));
+        continue;
+      }
+      throw new AppError(502, `Could not reach ${url.hostname}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`, { code: 'UPSTREAM_UNAVAILABLE' });
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+      await sleep(Math.min(5000, Number(res.headers.get('retry-after')) * 1000 || 1200 * (attempt + 1)));
+      continue;
+    }
+    if (res.status === 404) return null;
+    const text = await readLimited(res);
+    if (!res.ok) throw new AppError(res.status === 429 ? 429 : 502, `${url.hostname} returned HTTP ${res.status}`, { code: res.status === 429 ? 'UPSTREAM_RATE_LIMITED' : 'UPSTREAM_ERROR', details: { status: res.status } });
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new AppError(502, `${url.hostname} returned invalid JSON`, { code: 'UPSTREAM_ERROR' });
+    }
+  }
 }

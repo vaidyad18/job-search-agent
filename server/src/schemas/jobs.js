@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { optStr, optUrl, strList } from './common.js';
-import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, JOB_SOURCE_TYPES, APPLICATION_STATUSES } from '../db/enums.js';
+import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, JOB_SOURCE_TYPES, APPLICATION_STATUSES, SENIORITY_LEVELS, SALARY_PERIODS, FIELD_STATUSES } from '../db/enums.js';
 
 const years = z.number().min(0).max(50).nullish().transform((v) => v ?? null);
 
@@ -23,6 +23,27 @@ export const jobFieldsSchema = z.object({
   department: optStr(200),
   job_url: optUrl(),
   application_url: optUrl(),
+  original_description: optStr(60000),
+  responsibilities: strList(40, 1000),
+  qualifications: strList(40, 1000),
+  education_requirements: strList(10, 500),
+  tech_stack: strList(100, 100),
+  key_requirements: strList(15, 500),
+  benefits: strList(40, 500),
+  hiring_contacts: z
+    .array(z.object({ name: optStr(200), title: optStr(200), email: optStr(320), linkedin_url: optStr(500) }))
+    .max(20)
+    .default([]),
+  seniority_level: z.enum(SENIORITY_LEVELS).nullish().transform((v) => v ?? null),
+  job_category: optStr(50),
+  salary_min: z.number().min(0).nullish().transform((v) => v ?? null),
+  salary_max: z.number().min(0).nullish().transform((v) => v ?? null),
+  salary_currency: optStr(8),
+  salary_period: z.enum(SALARY_PERIODS).nullish().transform((v) => v ?? null),
+  field_meta: z
+    .record(z.string(), z.object({ status: z.enum(FIELD_STATUSES), confidence: z.number().min(0).max(1), source: z.string().nullish() }))
+    .nullish()
+    .transform((v) => v ?? null),
 });
 
 export const jobCreateSchema = jobFieldsSchema.extend({

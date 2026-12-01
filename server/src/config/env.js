@@ -31,6 +31,14 @@ const schema = z.object({
   GEMINI_API_KEY: optional,
   GEMINI_MODEL: z.string().default('gemini-flash-latest'),
   GITHUB_TOKEN: optional,
+  SEARCH_PROVIDER: z.enum(['none', 'tavily', 'serper', 'brave', 'google_cse']).default('none'),
+  TAVILY_API_KEY: optional,
+  SERPER_API_KEY: optional,
+  BRAVE_SEARCH_API_KEY: optional,
+  GOOGLE_CSE_API_KEY: optional,
+  GOOGLE_CSE_ID: optional,
+  SEARCH_MAX_QUERIES: z.coerce.number().int().min(1).max(30).default(8),
+  HUNTER_API_KEY: optional,
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
   GOOGLE_REDIRECT_URI: z.string().url().default('http://localhost:4000/api/gmail/oauth/callback'),
@@ -59,7 +67,15 @@ export function integrationStatus() {
   return {
     ai: { provider: env.AI_PROVIDER, configured: env.AI_PROVIDER === 'mock' || !!env.GEMINI_API_KEY, model: env.GEMINI_MODEL },
     github: { tokenConfigured: !!env.GITHUB_TOKEN },
+    search: { provider: env.SEARCH_PROVIDER, configured: searchConfigured() },
+    hunter: { configured: !!env.HUNTER_API_KEY },
     google: { configured: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) },
     encryption: { configured: !!env.TOKEN_ENCRYPTION_KEY },
   };
+}
+
+export function searchConfigured() {
+  return (
+    { tavily: !!env.TAVILY_API_KEY, serper: !!env.SERPER_API_KEY, brave: !!env.BRAVE_SEARCH_API_KEY, google_cse: !!(env.GOOGLE_CSE_API_KEY && env.GOOGLE_CSE_ID) }[env.SEARCH_PROVIDER] || false
+  );
 }

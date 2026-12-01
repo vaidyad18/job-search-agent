@@ -113,7 +113,7 @@ describe('sending', () => {
     const { o } = await approvedOutreach();
     expect((await api.post(`/api/outreach/${o.id}/send`).send({ confirm_to: 'priya@acme.com' })).body.error.code).toBe('GMAIL_NOT_CONNECTED');
     await connect();
-    await api.patch(`/api/contacts/${o.contact_id}`).send({ verification_status: 'inferred' });
+    await api.patch(`/api/contacts/${o.contact_id}`).send({ email_status: 'public_unverified' });
     expect((await api.post(`/api/outreach/${o.id}/send`).send({ confirm_to: 'priya@acme.com' })).body.error.code).toBe('CONTACT_NOT_ELIGIBLE');
     expect(google.state.sent).toHaveLength(0);
   });

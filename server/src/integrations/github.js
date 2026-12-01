@@ -21,4 +21,6 @@ export const github = {
   searchOrgs: async (q) => (await gh(`/search/users?q=${encodeURIComponent(`${q} type:org`)}&per_page=5`))?.items ?? [],
   publicMembers: async (org, limit) => ((await gh(`/orgs/${encodeURIComponent(org)}/public_members?per_page=${limit}`)) || []).slice(0, limit),
   getUser: (login) => gh(`/users/${encodeURIComponent(login)}`),
+  orgRepos: async (org, n) => ((await gh(`/orgs/${encodeURIComponent(org)}/repos?sort=pushed&per_page=${n}&type=public`)) || []).filter((r) => !r.fork && !r.archived),
+  contributors: async (org, repo, n) => ((await gh(`/repos/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/contributors?per_page=${n}`)) || []).filter((u) => u.type === 'User'),
 };

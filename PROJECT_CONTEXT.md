@@ -194,6 +194,42 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - `npm audit`: 0 vulnerabilities
   - totals: 70 server tests + 6 client tests
 
+## Upgrade (2026-12-01): JD intelligence and engineering contact discovery
+- **Root causes fixed:**
+  - The AI prompt and `jobs` table covered only about 11 fields, and there was no section parsing or provenance.
+  - Discovery had no search-engine source.
+  - The role classifier mapped CTO → engineering manager.
+  - Email had one coarse verification state.
+- **Migration 7:**
+  - New `jobs` columns: `original_description`, `responsibilities`, `qualifications`, `education_requirements`, `tech_stack`, `key_requirements`, `benefits`, `hiring_contacts` (JSON), `seniority_level`, `job_category`, `salary_min`/`salary_max`/`salary_currency`/`salary_period`, `field_meta` (JSON `{field: {status explicit|inferred|not_found, confidence, source}}`).
+  - New `contacts` columns: `role_level`, `location`, `email_status`, `email_source_url`, `confidence_score`, `last_discovered_at`. These are plain strings with no CHECK constraint, so the table is never rebuilt.
+  - Backfills `email_status` from `verification_status`.
+- **JD pipeline** (`services/jobs/extractionPipeline.js`): per-field trust order is structured (ATS/JSON-LD, 0.95; html 0.7) → rules (`sections.js`, `facts.js`: salary/education/work mode/employment/location/company, 0.85) → AI grounded against the JD (0.8; factual fields need a verbatim evidence quote or value in the text, list items ≥60% word overlap, skills literal) → inferred classifications (AI 0.6, rules 0.55). AI prompt is `job-parse-v2`. The review form shows badges and marks user edits as `source: user`.
+- **Contacts:**
+  - `roles.js` `classifyLevel` assigns a `role_level` and priority:
+    - P1: engineering manager, hiring manager, tech lead
+    - P2: senior engineer, SDE II, engineer, recruiter, engineering director
+    - P3: SDE I, talent acquisition
+    - Excluded: executive, HR, sales/marketing
+  - `role_category` is derived from the level.
+  - Eligibility now uses `email_status ∈ {verified_public, user_confirmed}` + approved. `verification_status` now describes identity/profile verification.
+  - `upsertDiscovered` only fills blanks, upgrades an email's status via `EMAIL_RANK`, and never replaces a different existing email.
+- **Search** (`integrations/search`): providers tavily/serper/brave/google_cse; client-side spacing; `search.many` tolerates failures and stops after a 429; `__setSearchConfigured` test hook. `utils/http.js#requestJson` has a timeout and one retry on 429/5xx/network errors; sleeps are 0 in tests.
+- **Sources** (`services/discovery/sources`):
+  - `job_posting`: also uses `job.hiring_contacts`
+  - `linkedin_search`: results only; current company required, "former/ex-" rejected
+  - `team_page`
+  - `blog`: JSON-LD/meta authors on `/engineering`, `engineering.<domain>`, etc.
+  - `github`: members + contributors whose profile names the company
+  - `web_search`: talks/publications, needs AI; person must appear near the company name
+  - Email-status rules are in `discovery/email.js`. Optional Hunter lookup is in `integrations/hunter.js` (header auth, top 5 contacts).
+- **Discovery service:**
+  - Options: `include_excluded`, `email_lookup`, `ai_rank` (Gemini relevance blended 60/40 with the rule score; only public contact details + job, never the user's profile).
+  - Excluded roles are dropped unless opted in.
+  - Partial results are reported per source.
+- **UI:** grouped job form with provenance badges and an "N of M fields filled" summary; job detail lists, salary and original JD; discovery table with role/email/LinkedIn filters, email badges, source links, relevance, options and "Rediscover & merge"; contact email status editable; Settings shows search/Hunter status.
+- **Tests:** 87 server (new: `jdExtraction`, `discovery2`) + 6 client.
+
 ## Current state (end of first build session, 2026-11-29)
 All 9 milestones are implemented and tested. The MVP is feature-complete.
 

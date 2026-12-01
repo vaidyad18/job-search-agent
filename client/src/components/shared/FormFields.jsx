@@ -17,7 +17,7 @@ export function fromFormValue(field, value) {
   return value === '' ? null : value;
 }
 
-export function FormFields({ fields, values, onChange, errors = {} }) {
+export function FormFields({ fields, values, onChange, errors = {}, badges = {} }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {fields.map((f) => {
@@ -25,7 +25,7 @@ export function FormFields({ fields, values, onChange, errors = {} }) {
         const wide = ['textarea', 'lines'].includes(f.type) || f.wide;
         return (
           <div key={f.name} className={wide ? 'sm:col-span-2' : ''}>
-            <Field label={f.label + (f.required ? ' *' : '')} hint={f.hint} error={errors[f.name]}>
+            <Field label={<>{f.label + (f.required ? ' *' : '')}{badges[f.name] && <span className="ml-1.5 align-middle">{badges[f.name]}</span>}</>} hint={f.hint} error={errors[f.name]}>
               {f.type === 'textarea' || f.type === 'lines' ? (
                 <textarea rows={f.rows || 4} {...common} />
               ) : f.type === 'select' ? (

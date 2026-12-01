@@ -126,7 +126,7 @@ describe('job extraction pipeline', () => {
     expect(res.body.draft.source_type).toBe('manual');
     expect(res.body.draft.required_skills).toEqual(expect.arrayContaining(['Node.js', 'PostgreSQL', 'AWS', 'Docker']));
     expect(res.body.draft.experience_min).toBe(2);
-    expect(res.body.warnings[0]).toMatch(/keyword/);
+    expect(res.body.warnings[0]).toMatch(/not configured/);
   });
 
   it('validates extract input', async () => {

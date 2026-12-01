@@ -12,6 +12,6 @@ export const contactsApi = {
   forJob: (jobId) => unwrap(http.get(`/jobs/${jobId}/contacts`)),
   link: (jobId, contact_id) => unwrap(http.post(`/jobs/${jobId}/contacts`, { contact_id })),
   unlink: (jobId, contactId) => unwrap(http.delete(`/jobs/${jobId}/contacts/${contactId}`)),
-  discover: (jobId, sources) => unwrap(http.post(`/jobs/${jobId}/discover`, { sources }, { timeout: 180_000 })),
+  discover: (jobId, options) => unwrap(http.post(`/jobs/${jobId}/discover`, options, { timeout: 300_000 })),
   sources: () => unwrap(http.get('/discovery/sources')),
 };

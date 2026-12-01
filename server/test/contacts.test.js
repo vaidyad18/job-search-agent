@@ -34,7 +34,7 @@ describe('manual contacts', () => {
     const job = await makeJob();
     const res = await api.post('/api/contacts').send({ company_id: job.company_id, job_id: job.id, full_name: 'Rahul Verma', designation: 'Engineering Manager, Platform', linkedin_url: 'https://www.linkedin.com/in/rahul-verma/', email: 'Rahul@Acme.com' });
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ verification_status: 'user_provided', review_status: 'approved', role_category: 'engineering_manager', email: 'rahul@acme.com', can_email: true });
+    expect(res.body).toMatchObject({ verification_status: 'user_provided', email_status: 'user_confirmed', review_status: 'approved', role_category: 'engineering_manager', role_level: 'engineering_manager', email: 'rahul@acme.com', can_email: true });
     expect(res.body.sources[0].source_type).toBe('manual');
     expect(res.body.jobs[0].relevance_score).toBeGreaterThan(0.8);
   });
@@ -58,14 +58,14 @@ describe('manual contacts', () => {
     expect(res.status).toBe(400);
   });
 
-  it('inferred emails are never eligible; user-edited email becomes user_provided', async () => {
+  it('inferred emails are never eligible; user-edited email becomes user_confirmed', async () => {
     const job = await makeJob();
     const { body: c } = await api.post('/api/contacts').send({ company_id: job.company_id, full_name: 'Jane Roe' });
-    let res = await api.patch(`/api/contacts/${c.id}`).send({ email: 'jane@acme.com', verification_status: 'inferred' });
+    let res = await api.patch(`/api/contacts/${c.id}`).send({ email: 'jane@acme.com', email_status: 'inferred' });
     expect(res.body.can_email).toBe(false);
     expect(res.body.email_block_reason).toMatch(/inferred/);
     res = await api.patch(`/api/contacts/${c.id}`).send({ email: 'jane.roe@acme.com' });
-    expect(res.body.verification_status).toBe('user_provided');
+    expect(res.body.email_status).toBe('user_confirmed');
     expect(res.body.can_email).toBe(true);
     res = await api.post(`/api/contacts/${c.id}/review`).send({ review_status: 'rejected' });
     expect(res.body.can_email).toBe(false);

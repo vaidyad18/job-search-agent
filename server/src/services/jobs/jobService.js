@@ -29,7 +29,7 @@ export const jobService = {
     const { company: companyInput, ...fields } = input;
     const jobId = await getDb().transaction(async (trx) => {
       const { company } = await companyService.upsert(companyInput, trx);
-      const id = await jobRepository.create({ ...fields, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url) }, trx);
+      const id = await jobRepository.create({ ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url) }, trx);
       await applicationRepository.create(id, trx);
       return id;
     });

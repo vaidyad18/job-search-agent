@@ -35,6 +35,20 @@ function mapEmploymentType(v) {
   return 'other';
 }
 
+const listOf = (v) =>
+  [].concat(v || []).flatMap((x) => (typeof x === 'string' ? htmlToText(decodeEntities(x)).split('\n') : [x?.name || x?.credentialCategory || ''])).map((x) => x.replace(/^•\s*/, '').trim()).filter(Boolean);
+
+function salaryOf(bs) {
+  const s = first(bs);
+  if (!s || typeof s !== 'object') return null;
+  const v = s.value || {};
+  const min = Number(v.minValue ?? v.value ?? NaN);
+  const max = Number(v.maxValue ?? v.value ?? NaN);
+  if (!Number.isFinite(min) && !Number.isFinite(max)) return null;
+  const unit = String(v.unitText || '').toLowerCase();
+  return { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null, currency: s.currency || null, period: unit.startsWith('year') ? 'year' : unit.startsWith('month') ? 'month' : unit.startsWith('hour') ? 'hour' : null };
+}
+
 /** Find a schema.org JobPosting in JSON-LD script tags. Returns normalized fields or null. */
 export function extractJsonLdJob(html, pageUrl) {
   const $ = cheerio.load(html);
@@ -61,6 +75,11 @@ export function extractJsonLdJob(html, pageUrl) {
         experience_text:
           typeof exp === 'string' ? exp : exp?.monthsOfExperience ? `${Math.round(Number(exp.monthsOfExperience) / 12)}+ years` : null,
         skills_hint: [].concat(node.skills || []).flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean),
+        salary: salaryOf(node.baseSalary || node.estimatedSalary),
+        education: listOf(node.educationRequirements),
+        responsibilities_hint: listOf(node.responsibilities),
+        qualifications_hint: listOf(node.qualifications),
+        benefits_hint: listOf(node.jobBenefits),
         department: node.occupationalCategory ? String(first(node.occupationalCategory)) : null,
         job_url: node.url || pageUrl,
         application_url: node.directApply === true ? node.url || pageUrl : null,

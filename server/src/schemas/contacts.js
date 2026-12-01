@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { optStr, optUrl } from './common.js';
-import { ROLE_CATEGORIES, VERIFICATION_STATUSES, REVIEW_STATUSES, CONTACT_SOURCE_TYPES } from '../db/enums.js';
+import { ROLE_CATEGORIES, VERIFICATION_STATUSES, REVIEW_STATUSES, CONTACT_EMAIL_STATUSES } from '../db/enums.js';
 
 const email = optStr(320).refine((v) => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v), 'Invalid email');
 const linkedin = optUrl().refine((v) => v === null || /linkedin\.com\/in\/[^/?#]+/i.test(v), 'Must be a public profile URL like https://www.linkedin.com/in/username');
@@ -13,6 +13,7 @@ export const contactFieldsSchema = z.object({
   linkedin_url: linkedin,
   email,
   github_username: optStr(100),
+  location: optStr(200),
   notes: optStr(5000),
 });
 
@@ -21,11 +22,13 @@ export const contactCreateSchema = contactFieldsSchema.extend({
   job_id: z.number().int().positive().optional(),
   source_url: optUrl(),
   force: z.boolean().default(false), // create even if a same-name contact exists
+  email_status: z.enum(['user_confirmed', 'public_unverified']).optional(), // what you know about an email you typed
 });
 
 export const contactUpdateSchema = contactFieldsSchema.extend({
   verification_status: z.enum(VERIFICATION_STATUSES),
   review_status: z.enum(REVIEW_STATUSES),
+  email_status: z.enum(CONTACT_EMAIL_STATUSES),
 });
 
 export const contactListQuery = z.object({
@@ -34,8 +37,12 @@ export const contactListQuery = z.object({
   search: optStr(200),
 });
 
+export const DISCOVERY_SOURCE_KEYS = ['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'web_search'];
 export const discoverSchema = z.object({
-  sources: z.array(z.enum(CONTACT_SOURCE_TYPES.filter((s) => !['manual', 'search_api'].includes(s)))).min(1).default(['job_posting', 'team_page', 'github']),
+  sources: z.array(z.enum(DISCOVERY_SOURCE_KEYS)).min(1).default(['job_posting', 'linkedin_search', 'team_page', 'blog', 'github']),
+  include_excluded: z.boolean().default(false), // CEOs, CTOs, founders, HR, sales/marketing
+  email_lookup: z.boolean().default(false), // optional Hunter.io lookup (uses provider credits)
+  ai_rank: z.boolean().default(true),
 });
 
 export const linkContactSchema = z.object({ contact_id: z.number().int().positive() });

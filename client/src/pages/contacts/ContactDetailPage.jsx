@@ -4,11 +4,11 @@ import { ArrowLeft, Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Button, Card, CardHeader } from '../../components/ui/index.jsx';
 import ContactFormModal from '../../components/shared/ContactFormModal.jsx';
-import { VerificationBadge, ReviewBadge, ScoreBar } from '../../components/shared/ContactBits.jsx';
+import { VerificationBadge, ReviewBadge, ScoreBar, EmailBadge } from '../../components/shared/ContactBits.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { ROLE_LABELS } from '../../lib/constants.js';
+import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { formatDate, humanize } from '../../lib/format.js';
 
 function Row({ label, children }) {
@@ -89,7 +89,8 @@ export default function ContactDetailPage() {
                     {c.company_name}
                   </Link>
                 </Row>
-                <Row label="Role">{ROLE_LABELS[c.role_category]}</Row>
+                <Row label="Role">{ROLE_LEVEL_LABELS[c.role_level]}{c.excluded && ' (excluded by default)'}</Row>
+                <Row label="Location">{c.location}</Row>
                 <Row label="Department">{c.department}</Row>
                 <Row label="LinkedIn">
                   {c.linkedin_url && (
@@ -98,7 +99,18 @@ export default function ContactDetailPage() {
                     </a>
                   )}
                 </Row>
-                <Row label="Email">{c.email}</Row>
+                <Row label="Email">
+                  {c.email && (
+                    <span className="flex flex-wrap items-center gap-2">
+                      {c.email} <EmailBadge status={c.email_status} />
+                      {c.email_source_url && (
+                        <a href={c.email_source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 hover:underline dark:text-indigo-400">
+                          source
+                        </a>
+                      )}
+                    </span>
+                  )}
+                </Row>
                 <Row label="Can email">{c.can_email ? <span className="text-emerald-600">Yes</span> : <span className="text-zinc-500">No — {c.email_block_reason}</span>}</Row>
                 <Row label="GitHub">{c.github_username && <a className="hover:underline" href={`https://github.com/${c.github_username}`} target="_blank" rel="noopener noreferrer">@{c.github_username}</a>}</Row>
                 <Row label="Notes">{c.notes}</Row>

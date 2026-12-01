@@ -1,6 +1,7 @@
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { jsonLdPeople, aiPeople, linkedInNear, evidenceAround } from '../people.js';
+import { publicEmailStatus } from '../email.js';
 
 const PATHS = ['/team', '/about', '/about-us', '/people', '/our-team', '/company', '/leadership', '/company/team'];
 const MAX_PAGES = 3;
@@ -39,7 +40,9 @@ export default {
           ...p,
           linkedin_url,
           email: p.email || null,
+          email_status: publicEmailStatus(p.email, { companyDomain: company.domain, sourceUrl: page.url, companyControlled: true }),
           verification_status: 'verified_public',
+          confidence: 0.8,
           source: { type: 'team_page', url: page.url, evidence: evidenceAround(text, p.full_name), fields: ['full_name', p.designation && 'designation', linkedin_url && 'linkedin_url', p.email && 'email'].filter(Boolean) },
         });
       }

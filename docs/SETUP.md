@@ -30,6 +30,9 @@ Copy-Item .env.example .env
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-flash-latest` (Google's alias for the current Flash model). Check free-tier limits for your project at https://aistudio.google.com/rate-limit. |
 | `GITHUB_TOKEN` | Optional | A fine-grained token with **no permissions** is enough. It raises the GitHub API limit from 60 to 5,000 requests/hour. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Gmail sending | See [GMAIL_SETUP.md](GMAIL_SETUP.md) |
+| `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`) or `google_cse` (`GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID`). Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
+| `SEARCH_MAX_QUERIES` | Optional | Queries per discovery run (default 8) |
+| `HUNTER_API_KEY` | Optional | Email lookup for the top contacts. Uses Hunter credits; only runs when you tick it. |
 | `HOST` / `PORT` | Optional | The API binds to `127.0.0.1:4000` by default. Keep it on localhost. |
 | `CLIENT_ORIGIN` | Optional | `http://localhost:5173` for `npm run dev`. Set it to `http://localhost:4000` when using `npm start`. |
 
@@ -61,12 +64,26 @@ Then open http://localhost:4000. Set `CLIENT_ORIGIN=http://localhost:4000` so th
 6. **Send:** via Gmail (after connecting it in Settings), or copy the message and send it yourself on LinkedIn.
 7. **Follow-ups** and **Applications:** track everything from there.
 
-## 6. Data and backups
+## 6. Search providers (contact discovery)
+The app finds LinkedIn profiles by reading **search-engine results**, with queries like `site:linkedin.com/in "Engineering Manager" "Acme"`. It never opens linkedin.com, never logs in and automates nothing on LinkedIn.
+
+Pick one provider. Free tiers change often, so check each pricing page before signing up.
+
+| Provider | Free option (check current terms) | Notes |
+|---|---|---|
+| **Tavily** (tavily.com) | Monthly free credits | Recommended free-first option |
+| **Serper** (serper.dev) | Free credits on sign-up | Google results |
+| **Brave Search API** | Monthly credit; a card may be required | The old free plan has ended |
+| **Google Programmable Search** | Free daily quota | Closed to new customers; only usable if you already have it |
+
+Each discovery run makes at most `SEARCH_MAX_QUERIES` queries (default 8). A query that fails or is rate-limited is reported, and the other sources still run.
+
+## 7. Data and backups
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.
 - To back up, stop the server and copy the `server/data` folder.
 - To start fresh, stop the server and delete `server/data/app.db*`. Migrations recreate it on the next start.
 
-## 7. Tests
+## 8. Tests
 ```powershell
 npm test
 ```

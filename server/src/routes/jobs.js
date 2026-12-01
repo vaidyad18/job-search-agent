@@ -30,6 +30,6 @@ router.delete('/:id/contacts/:contactId', validate({ params: idParam.extend({ co
   res.status(204).end();
 });
 router.post('/:id/discover', validate({ params: idParam, body: discoverSchema }), async (req, res) =>
-  res.json(await discoveryService.discoverForJob(req.valid.params.id, req.valid.body.sources))
+  res.json(await discoveryService.discoverForJob(req.valid.params.id, req.valid.body))
 );
 export default router;

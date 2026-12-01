@@ -16,13 +16,16 @@ export default {
     if (!aiUsed) notes.push(error ? `AI name extraction failed: ${error}` : 'AI not configured — only email addresses were scanned');
     if (dropped) notes.push(`${dropped} AI-suggested name(s) were dropped because they don't appear verbatim in the posting`);
 
+    for (const h of job.hiring_contacts || []) {
+      if (h.name && !people.some((p) => p.full_name.toLowerCase() === h.name.toLowerCase()) && text.toLowerCase().includes(h.name.toLowerCase())) people.push({ full_name: h.name, designation: h.title || null, department: null });
+    }
     const emails = [...new Set((text.match(EMAIL_RE) || []).map((e) => e.toLowerCase()))];
     const usedEmails = new Set();
     for (const p of people) {
       const parts = p.full_name.toLowerCase().split(/\s+/);
       const email = emails.find((e) => parts.some((t) => t.length > 2 && e.split('@')[0].includes(t)));
       if (email) usedEmails.add(email);
-      candidates.push({ ...p, email: email || null, verification_status: 'verified_public', source: source(p.full_name, ['full_name', p.designation && 'designation', email && 'email'].filter(Boolean)) });
+      candidates.push({ ...p, email: email || null, email_status: email ? 'verified_public' : 'none', verification_status: 'verified_public', confidence: 0.9, source: source(p.full_name, ['full_name', p.designation && 'designation', email && 'email'].filter(Boolean)) });
     }
     for (const email of emails.filter((e) => !usedEmails.has(e))) {
       const local = email.split('@')[0];
@@ -34,7 +37,9 @@ export default {
         full_name: `${company.name} hiring inbox`,
         designation: 'Recruiting team inbox (not an individual)',
         email,
+        email_status: 'verified_public', // published by the employer in its own job posting
         verification_status: 'verified_public',
+        confidence: 0.9,
         notes: 'Team mailbox published in the job posting.',
         source: source(email, ['email']),
       });

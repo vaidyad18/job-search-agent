@@ -3,33 +3,53 @@ import { fetchPage } from '../../utils/http.js';
 import { extractJsonLdJob } from './jsonld.js';
 import { extractFromHtml } from './htmlExtract.js';
 import { detectSkills, detectExperience } from './keywords.js';
+import { parseSections } from './sections.js';
+import { detectSalary, detectEducation, detectWorkMode, detectEmploymentType, detectLocation, detectCompany, inferSeniority, inferJobCategory, detectApplyUrl } from './facts.js';
 import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { jobParseOutput, JOB_SYSTEM, buildJobPrompt } from '../../ai/prompts/jobParsing.js';
 import { AppError } from '../../utils/errors.js';
-import { domainFromUrl } from '../../utils/normalize.js';
+import { domainFromUrl, normalizeLinkedInProfile } from '../../utils/normalize.js';
 import { logger } from '../../config/logger.js';
 
 /** Sites whose terms or technical measures restrict automated access → paste-only. */
 const RESTRICTED = [/(^|\.)linkedin\.com$/, /(^|\.)naukri\.com$/, /(^|\.)indeed\.[a-z.]+$/, /(^|\.)glassdoor\.[a-z.]+$/, /(^|\.)wellfound\.com$/, /(^|\.)instahyre\.com$/];
 
+/** Every field the review form shows, with whether it is factual (never inferred) or a classification. */
+export const JOB_FIELDS = {
+  title: 'fact', company_name: 'fact', location: 'fact', department: 'fact', employment_type: 'fact', workplace_type: 'fact',
+  experience_text: 'fact', experience_min: 'fact', experience_max: 'fact', salary_min: 'fact', salary_max: 'fact', salary_currency: 'fact', salary_period: 'fact',
+  seniority_level: 'class', job_category: 'class',
+  required_skills: 'list', nice_to_have_skills: 'list', tech_stack: 'list', responsibilities: 'list', qualifications: 'list', education_requirements: 'list',
+  key_requirements: 'list', benefits: 'list', hiring_contacts: 'list', application_url: 'fact', job_url: 'fact',
+};
+const CONF = { structured: 0.95, rules: 0.85, ai: 0.8, ai_inferred: 0.6, rules_inferred: 0.55, guess: 0.4 };
+
 const titleCase = (slug) => slug?.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) ?? null;
+const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/[^a-z0-9+#.$₹€£%' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 
-/**
- * Multi-step extraction. Returns a DRAFT for user review — never saves.
- * Steps: restricted check → ATS API → fetch page → JSON-LD → HTML text → AI structuring (or keyword fallback).
- */
-export async function extractJob({ url, text }) {
+/** Grounding checks: AI output is only accepted when the JD supports it. */
+function makeGround(text) {
+  const hay = norm(text);
+  const words = new Set(hay.split(' '));
+  return {
+    has: (s) => !!s && norm(s).length > 1 && hay.includes(norm(s)),
+    mostly: (s, ratio = 0.6) => {
+      const w = norm(s).split(' ').filter((x) => x.length > 3);
+      return w.length > 0 && w.filter((x) => words.has(x)).length / w.length >= ratio;
+    },
+    digitsIn: (s) => /\d/.test(String(s || '')) && hay.includes(norm(s)),
+  };
+}
+
+async function gather({ url, text }) {
   const steps = [];
-  const warnings = [];
   let base = {};
-
   if (url) {
     const host = domainFromUrl(url);
     if (!host) throw new AppError(400, 'Invalid URL', { code: 'INVALID_URL' });
     if (RESTRICTED.some((re) => re.test(host))) {
-      if (!text) {
-        throw new AppError(422, `${host} restricts automated access. Open the posting, copy the job description and paste it here.`, { code: 'PASTE_REQUIRED' });
-      }
+      if (!text) throw new AppError(422, `${host} restricts automated access. Open the posting, copy the job description and paste it here.`, { code: 'PASTE_REQUIRED' });
       steps.push({ step: 'restricted_site', status: 'skipped', note: `${host} is paste-only` });
     } else {
       const ats = detectAts(url);
@@ -39,9 +59,7 @@ export async function extractJob({ url, text }) {
           if (job) {
             base = job;
             steps.push({ step: `ats_${ats.adapter.name}`, status: 'ok' });
-          } else {
-            steps.push({ step: `ats_${ats.adapter.name}`, status: 'not_found', note: 'Job not found on the public board (it may be closed)' });
-          }
+          } else steps.push({ step: `ats_${ats.adapter.name}`, status: 'not_found', note: 'Job not found on the public board (it may be closed)' });
         } catch (err) {
           steps.push({ step: `ats_${ats.adapter.name}`, status: 'error', note: err.message });
         }
@@ -57,7 +75,8 @@ export async function extractJob({ url, text }) {
             steps.push({ step: 'jsonld', status: 'not_found' });
             const html = extractFromHtml(page.body, page.url);
             base = { ...html, ...pickDefined(base) };
-            steps.push({ step: 'html', status: html.description?.length > 300 ? 'ok' : 'weak', note: html.description?.length > 300 ? undefined : 'Very little text found (page may require JavaScript)' });
+            const ok = html.description?.length > 300;
+            steps.push({ step: 'html', status: ok ? 'ok' : 'weak', note: ok ? undefined : 'Very little text found (page may require JavaScript) — paste the description instead' });
           }
         } catch (err) {
           steps.push({ step: 'fetch_page', status: 'error', note: err.message });
@@ -67,76 +86,179 @@ export async function extractJob({ url, text }) {
       base.job_url ||= url;
     }
   }
-
   if (text) {
-    // Pasted text is the user's source of truth for the description.
     base = { ...base, description: text.trim(), source_type: base.source_type && base.description ? base.source_type : 'manual' };
     steps.push({ step: 'pasted_text', status: 'ok' });
   }
   if (!base.description || base.description.length < 50) {
     throw new AppError(422, 'Could not extract a job description from this URL. Paste the job description instead.', { code: 'PASTE_REQUIRED', details: { steps } });
   }
+  return { base, steps };
+}
 
-  // Structuring: AI if configured, else deterministic keywords.
-  const kwSkills = detectSkills(base.description);
-  const kwExp = detectExperience(base.description);
+/**
+ * Multi-step extraction → DRAFT for review (never saved here).
+ * Order of trust per field: structured source (ATS / JSON-LD) → deterministic rules on the JD text →
+ * AI output that is grounded in the JD → AI/rule classifications (marked "inferred"). Anything else is "not_found".
+ */
+export async function extractJob({ url, text }) {
+  const { base, steps } = await gather({ url, text });
+  const warnings = [];
+  const jd = base.description;
+  const ground = makeGround(jd);
+  const draft = {};
+  const meta = {};
+  const set = (field, value, status, confidence, source) => {
+    if (isEmpty(value) || !isEmpty(draft[field])) return;
+    draft[field] = value;
+    meta[field] = { status, confidence, source };
+  };
+
+  // 1. Structured sources (ATS APIs / JSON-LD).
+  const structSrc = base.source_type === 'manual' ? null : base.source_type;
+  if (structSrc) {
+    const c = structSrc === 'html' ? 0.7 : CONF.structured; // page <h1>/og tags are weaker than ATS/JSON-LD
+    for (const f of ['title', 'location', 'department', 'employment_type', 'workplace_type', 'experience_text', 'application_url']) set(f, base[f], 'explicit', c, structSrc);
+    set('company_name', base.company_name, 'explicit', c, structSrc);
+    if (base.salary) {
+      set('salary_min', base.salary.min, 'explicit', CONF.structured, structSrc);
+      set('salary_max', base.salary.max, 'explicit', CONF.structured, structSrc);
+      set('salary_currency', base.salary.currency, 'explicit', CONF.structured, structSrc);
+      set('salary_period', base.salary.period, 'explicit', CONF.structured, structSrc);
+    }
+    set('education_requirements', base.education, 'explicit', CONF.structured, structSrc);
+    set('responsibilities', base.responsibilities_hint, 'explicit', CONF.structured, structSrc);
+    set('qualifications', base.qualifications_hint, 'explicit', CONF.structured, structSrc);
+    set('benefits', base.benefits_hint, 'explicit', CONF.structured, structSrc);
+  }
+  set('job_url', base.job_url, 'explicit', CONF.structured, url ? 'url' : 'text');
+
+  // 2. Deterministic rules on the JD text (verbatim).
+  const sections = parseSections(jd);
+  set('responsibilities', sections.responsibilities, 'explicit', CONF.rules, 'jd_sections');
+  set('qualifications', sections.qualifications, 'explicit', CONF.rules, 'jd_sections');
+  set('benefits', sections.benefits, 'explicit', CONF.rules, 'jd_sections');
+  set('education_requirements', sections.education.length ? sections.education : detectEducation(jd), 'explicit', CONF.rules, 'jd_text');
+  const salary = detectSalary(jd);
+  if (salary) {
+    set('salary_min', salary.min, 'explicit', CONF.rules, 'jd_text');
+    set('salary_max', salary.max, 'explicit', CONF.rules, 'jd_text');
+    set('salary_currency', salary.currency, 'explicit', CONF.rules, 'jd_text');
+    set('salary_period', salary.period, 'explicit', CONF.rules, 'jd_text');
+  }
+  const exp = detectExperience(jd);
+  set('experience_text', exp.text, 'explicit', CONF.rules, 'jd_text');
+  set('experience_min', exp.min, 'explicit', CONF.rules, 'jd_text');
+  set('experience_max', exp.max, 'explicit', CONF.rules, 'jd_text');
+  set('workplace_type', detectWorkMode(jd), 'explicit', CONF.rules, 'jd_text');
+  set('employment_type', detectEmploymentType(jd), 'explicit', CONF.rules, 'jd_text');
+  set('location', detectLocation(jd), 'explicit', CONF.rules, 'jd_text');
+  set('application_url', detectApplyUrl(jd), 'explicit', CONF.rules, 'jd_text');
+  const kwSkills = detectSkills(jd);
+  const prefSkills = detectSkills(sections.preferred.join('\n'));
+  const hint = base.skills_hint || [];
+
+  // 3. AI structuring, grounded.
   let ai = null;
   if (getAiProvider().configured) {
     try {
       ai = await generateStructured({
         purpose: 'job_parsing',
         system: JOB_SYSTEM,
-        prompt: buildJobPrompt({ text: base.description, known: { title: base.title, company: base.company_name, location: base.location } }),
+        prompt: buildJobPrompt({ text: jd, known: pickDefined({ title: draft.title, company: draft.company_name, location: draft.location }) }),
         schema: jobParseOutput,
       });
       steps.push({ step: 'ai_structuring', status: 'ok' });
     } catch (err) {
-      logger.warn({ code: err.code }, 'AI job parsing failed; using keyword fallback');
+      logger.warn({ code: err.code }, 'AI job parsing failed; using rule-based extraction');
       steps.push({ step: 'ai_structuring', status: 'error', note: err.message });
-      warnings.push('AI structuring failed — skills and experience were detected with keyword matching. Please review.');
+      warnings.push('AI structuring failed — fields were filled from structured data and text rules only. Please review.');
     }
   } else {
     steps.push({ step: 'ai_structuring', status: 'skipped', note: 'AI provider not configured' });
-    warnings.push('AI is not configured — skills were detected by keyword matching. Please review.');
+    warnings.push('AI is not configured — fields were filled from structured data and text rules. Set GEMINI_API_KEY for fuller extraction.');
   }
 
-  // Guardrail: only keep AI skills that literally appear in the description.
-  const inText = (skill) => base.description.toLowerCase().includes(skill.toLowerCase());
-  const aiRequired = (ai?.required_skills || []).filter(inText);
-  const aiNice = (ai?.nice_to_have_skills || []).filter(inText).filter((s) => !aiRequired.some((r) => r.toLowerCase() === s.toLowerCase()));
-  const required = ai ? dedupe([...aiRequired, ...(base.skills_hint || [])]) : dedupe([...(base.skills_hint || []), ...kwSkills]);
+  let rejected = 0;
+  if (ai) {
+    const ev = (f) => ai.evidence?.[f] ?? (f.startsWith('salary') ? ai.evidence?.salary : f.startsWith('experience') ? ai.evidence?.experience : undefined);
+    const evOk = (f) => ground.has(ev(f));
+    const accept = (f, ok) => {
+      if (isEmpty(ai[f])) return;
+      if (ok) set(f, ai[f], 'explicit', CONF.ai, 'ai');
+      else rejected++;
+    };
+    accept('title', ground.has(ai.title) || ground.mostly(ai.title, 0.75));
+    accept('company_name', ground.has(ai.company_name));
+    accept('location', ground.has(ai.location) || String(ai.location).split(/[,|/]/).every((p) => ground.has(p.trim())));
+    accept('department', ground.has(ai.department));
+    accept('employment_type', evOk('employment_type'));
+    accept('workplace_type', evOk('workplace_type'));
+    accept('experience_text', ground.has(ai.experience_text));
+    for (const f of ['experience_min', 'experience_max']) accept(f, (ground.digitsIn(ev(f)) || ground.has(ai.experience_text)) && ground.has(String(ai[f])));
+    for (const f of ['salary_min', 'salary_max', 'salary_currency', 'salary_period']) accept(f, ground.digitsIn(ev(f)) || ground.digitsIn(ai.evidence?.salary));
+    accept('application_url', ground.has(ai.application_url));
+    const groundedList = (f, ratio) => ai[f].filter((x) => ground.mostly(x, ratio));
+    for (const f of ['responsibilities', 'qualifications', 'education_requirements', 'benefits']) set(f, groundedList(f, 0.6), 'explicit', CONF.ai, 'ai');
+    set('key_requirements', groundedList('key_requirements', 0.5), 'explicit', CONF.ai, 'ai');
+    for (const f of ['seniority_level', 'job_category']) {
+      const inferred = ai.inferred_fields.includes(f) || !evOk(f);
+      set(f, ai[f], inferred ? 'inferred' : 'explicit', inferred ? CONF.ai_inferred : CONF.ai, 'ai');
+    }
+    const lit = (arr) => arr.filter((x) => ground.has(x));
+    const aiReq = lit(ai.required_skills);
+    set('required_skills', dedupe([...hint, ...aiReq]), 'explicit', CONF.ai, 'ai');
+    set('nice_to_have_skills', lit(ai.nice_to_have_skills).filter((x) => !aiReq.some((r) => r.toLowerCase() === x.toLowerCase())), 'explicit', CONF.ai, 'ai');
+    set('tech_stack', dedupe([...lit(ai.tech_stack), ...kwSkills]), 'explicit', CONF.ai, 'ai');
+    const contacts = ai.hiring_contacts
+      .filter((c) => (c.name && ground.has(c.name)) || (c.email && ground.has(c.email)))
+      .map((c) => ({ name: c.name && ground.has(c.name) ? c.name : null, title: c.title && ground.has(c.title) ? c.title : null, email: c.email && ground.has(c.email) ? c.email.toLowerCase() : null, linkedin_url: c.linkedin_url && ground.has(c.linkedin_url) && normalizeLinkedInProfile(c.linkedin_url) ? c.linkedin_url : null }));
+    set('hiring_contacts', contacts, 'explicit', CONF.ai, 'ai');
+    rejected += ai.hiring_contacts.length - contacts.length;
+  }
 
-  const companyName = base.company_name || ai?.company_name || titleCase(base.company_slug);
-  if (!base.company_name && !ai?.company_name && base.company_slug) warnings.push(`Company name was guessed from the URL ("${companyName}"). Please confirm.`);
-  if (!companyName) warnings.push('Company name not found — please enter it.');
+  // 4. Rule fallbacks (after AI), then classifications.
+  set('company_name', detectCompany(jd), 'explicit', 0.7, 'jd_text');
+  const firstLine = jd.split('\n').map((l) => l.trim()).find(Boolean) || '';
+  if (firstLine.length < 90 && /\b(engineer|developer|manager|lead|architect|scientist|analyst|designer|intern|sde|swe)\b/i.test(firstLine))
+    set('title', firstLine.replace(/\s+(at|@|-|–|\|)\s+.*$/i, '').trim(), 'explicit', 0.6, 'jd_first_line');
+  const nonPreferred = kwSkills.filter((x) => !prefSkills.includes(x));
+  set('required_skills', dedupe([...hint, ...nonPreferred]), 'explicit', CONF.rules, 'jd_keywords');
+  set('nice_to_have_skills', prefSkills, 'explicit', CONF.rules, 'jd_keywords');
+  set('tech_stack', kwSkills, 'explicit', CONF.rules, 'jd_keywords');
+  set('key_requirements', (draft.qualifications || []).slice(0, 5), 'explicit', CONF.rules, 'jd_sections');
+  const emails = [...new Set((jd.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase()))];
+  set('hiring_contacts', emails.map((email) => ({ name: null, title: null, email, linkedin_url: null })), 'explicit', CONF.rules, 'jd_text');
+  set('seniority_level', inferSeniority(draft.title, draft.experience_min), 'inferred', CONF.rules_inferred, 'rules');
+  set('job_category', inferJobCategory(draft.title, draft.required_skills || []), 'inferred', CONF.rules_inferred, 'rules');
+  if (isEmpty(draft.company_name) && base.company_slug) {
+    set('company_name', titleCase(base.company_slug), 'inferred', CONF.guess, 'url');
+    warnings.push(`Company name was guessed from the URL ("${draft.company_name}"). Please confirm.`);
+  }
+  if (rejected) warnings.push(`${rejected} AI-suggested value(s) were discarded because the job description doesn't support them.`);
+  if (isEmpty(draft.company_name)) warnings.push('Company name not found — please enter it.');
 
-  const draft = {
-    company: { name: companyName, website: base.company_website || null },
-    title: base.title || ai?.title || null,
-    description: base.description,
-    required_skills: required,
-    nice_to_have_skills: aiNice,
-    experience_text: base.experience_text || ai?.experience_text || kwExp.text,
-    experience_min: ai?.experience_min ?? kwExp.min,
-    experience_max: ai?.experience_max ?? kwExp.max,
-    location: base.location || ai?.location || null,
-    employment_type: base.employment_type || ai?.employment_type || null,
-    workplace_type: base.workplace_type || ai?.workplace_type || null,
-    department: base.department || ai?.department || null,
-    job_url: base.job_url || null,
-    application_url: base.application_url || null,
+  for (const f of Object.keys(JOB_FIELDS)) if (!meta[f]) meta[f] = { status: 'not_found', confidence: 0, source: null };
+
+  const result = {
+    company: { name: draft.company_name || null, website: base.company_website || null },
+    title: draft.title || null,
+    description: jd,
+    original_description: jd,
     source_type: base.source_type || 'manual',
     ats_job_id: base.ats_job_id || null,
+    field_meta: meta,
     raw_extraction: { steps, raw: base.raw || null, ai_used: !!ai },
   };
-  return { draft, steps, warnings };
+  for (const f of Object.keys(JOB_FIELDS)) if (!['title', 'company_name'].includes(f)) result[f] = draft[f] ?? (JOB_FIELDS[f] === 'list' ? [] : null);
+  return { draft: result, steps, warnings };
 }
 
 const pickDefined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== ''));
 const dedupe = (arr) => {
   const seen = new Set();
   return arr.filter((s) => {
-    const k = s.toLowerCase();
+    const k = String(s).toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k);
     return true;

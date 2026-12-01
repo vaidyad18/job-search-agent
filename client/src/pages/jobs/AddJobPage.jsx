@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { AlertTriangle, CheckCircle2, CircleSlash, Link2, ClipboardPaste, XCircle } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { Button, Card, CardHeader, Field } from '../../components/ui/index.jsx';
-import JobForm, { jobToForm, formToJob } from '../../components/shared/JobForm.jsx';
+import JobForm, { jobToForm, formToJob, FieldStatus, JOB_FIELDS } from '../../components/shared/JobForm.jsx';
 import { fieldErrors } from '../../components/shared/FormFields.jsx';
 import { jobsApi } from '../../api/jobs.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -23,6 +23,7 @@ export default function AddJobPage() {
   const [result, setResult] = useState(null);
   const [needsPaste, setNeedsPaste] = useState(null);
   const [form, setForm] = useState(null);
+  const [meta, setMeta] = useState(null);
   const [company, setCompany] = useState({ name: '', website: '' });
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -36,6 +37,7 @@ export default function AddJobPage() {
       const res = await jobsApi.extract(input);
       setResult(res);
       setForm(jobToForm(res.draft));
+      setMeta(res.draft.field_meta || null);
       setCompany({ name: res.draft.company.name || '', website: res.draft.company.website || '' });
       setErrors({});
     } catch (err) {
@@ -51,6 +53,7 @@ export default function AddJobPage() {
   function manual() {
     setResult({ draft: { source_type: 'manual', raw_extraction: null }, steps: [], warnings: [] });
     setForm(jobToForm({ job_url: url || null, description: text || null }));
+    setMeta(null);
     setCompany({ name: '', website: '' });
   }
 
@@ -64,6 +67,9 @@ export default function AddJobPage() {
         source_type: result.draft.source_type,
         ats_job_id: result.draft.ats_job_id ?? null,
         raw_extraction: result.draft.raw_extraction ?? null,
+        original_description: result.draft.original_description ?? null,
+        hiring_contacts: result.draft.hiring_contacts ?? [],
+        field_meta: meta,
       });
       toast.success('Job saved');
       navigate(`/jobs/${job.id}`);
@@ -81,10 +87,26 @@ export default function AddJobPage() {
     }
   }
 
+  function markEdited(k) {
+    setMeta((m) => (m ? { ...m, [k]: { status: 'explicit', confidence: 1, source: 'user' } } : m));
+  }
+  function edit(k, v) {
+    setForm((f) => ({ ...f, [k]: v }));
+    markEdited(k);
+  }
+
   if (form) {
+    const filled = meta ? JOB_FIELDS.filter((f) => meta[f.name] && meta[f.name].status !== 'not_found').length : 0;
     return (
       <>
-        <PageHeader title="Review job" description="Check the extracted details before saving. Edit anything that looks wrong." />
+        <PageHeader
+          title="Review job"
+          description={
+            meta
+              ? `${filled} of ${JOB_FIELDS.length} fields filled automatically. “In JD” = stated in the posting, “Inferred” = classified by AI/rules, “Not found” = not in the posting.`
+              : 'Check the details before saving.'
+          }
+        />
         {result.existing_job_id && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
             This job is already saved. <Link to={`/jobs/${result.existing_job_id}`} className="font-medium underline">Open it</Link>
@@ -99,14 +121,25 @@ export default function AddJobPage() {
           <Card>
             <div className="space-y-4 p-5">
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Company *" error={errors.company}>
-                  <input className="input" value={company.name} onChange={(e) => setCompany((c) => ({ ...c, name: e.target.value }))} />
+                <Field label={<>Company *{meta && <span className="ml-1.5"><FieldStatus meta={meta.company_name} /></span>}</>} error={errors.company}>
+                  <input className="input" value={company.name} onChange={(e) => { setCompany((c) => ({ ...c, name: e.target.value })); markEdited('company_name'); }} />
                 </Field>
                 <Field label="Company website" hint="Used to match the same company across jobs">
                   <input className="input" placeholder="https://" value={company.website} onChange={(e) => setCompany((c) => ({ ...c, website: e.target.value }))} />
                 </Field>
               </div>
-              <JobForm values={form} errors={errors} onChange={(k, v) => setForm((f) => ({ ...f, [k]: v }))} />
+              <JobForm values={form} errors={errors} meta={meta} onChange={edit} />
+              {result.draft.hiring_contacts?.length > 0 && (
+                <div className="rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+                  <div className="label">Hiring contacts named in the JD</div>
+                  <ul className="space-y-0.5">
+                    {result.draft.hiring_contacts.map((h, i) => (
+                      <li key={i}>{[h.name, h.title, h.email].filter(Boolean).join(' · ')}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs text-zinc-500">These are added as contacts when you run “Find contacts” on the saved job.</p>
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" onClick={() => setForm(null)}>
                   Back
