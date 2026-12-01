@@ -32,7 +32,8 @@ async function linkedinApproved() {
   const { job, contact } = await seedOutreach();
   await api.patch(`/api/contacts/${contact.id}`).send({ linkedin_url: 'https://www.linkedin.com/in/priya-sharma' });
   getAiProvider().enqueue({ subject: null, body: 'Hi Priya, I build Node.js APIs and saw the Backend Engineer role at Acme. Would love to connect. Jane', claims: [] });
-  const { body: o } = await api.post('/api/outreach/generate').send({ job_id: job.id, contact_id: contact.id, channel: 'linkedin', message_type: 'linkedin_connection' });
+  // A LinkedIn message (after connecting) — connection notes themselves get no message follow-up.
+  const { body: o } = await api.post('/api/outreach/generate').send({ job_id: job.id, contact_id: contact.id, channel: 'linkedin', message_type: 'linkedin_followup' });
   await api.post(`/api/outreach/${o.id}/approve`);
   return o;
 }

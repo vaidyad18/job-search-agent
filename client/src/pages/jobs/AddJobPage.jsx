@@ -71,6 +71,8 @@ function ExtractedSummary({ d }) {
 export default function AddJobPage() {
   const toast = useToast();
   const navigate = useNavigate();
+  const [mode, setMode] = useState('url'); // 'url' (URL only) | 'manual' (company + role + pasted JD)
+  const [urlError, setUrlError] = useState(null);
   const [inputs, setInputs] = useState({ company: '', title: '', description: '', url: '' });
   const [fetched, setFetched] = useState(null); // result of fetch-description (company website, ATS ids…)
   const [busy, setBusy] = useState(null);
@@ -93,6 +95,26 @@ export default function AddJobPage() {
       toast.success('Job description fetched — check the company and role, then extract');
     } catch (err) {
       setNotice(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** URL only: fetch + extract everything (company, role, JD, details) in one call. */
+  async function extractFromUrl(e) {
+    e.preventDefault();
+    setBusy('extract');
+    setUrlError(null);
+    try {
+      const res = await jobsApi.extract({ url: inputs.url.trim() });
+      setInputs((s) => ({ ...s, company: res.draft.company.name || '', title: res.draft.title || '', description: res.draft.description || '' }));
+      setResult(res);
+      setForm(jobToForm(res.draft));
+      setMeta(res.draft.field_meta || null);
+      setErrors({});
+      setEditing(false);
+    } catch (err) {
+      setUrlError(err.message);
     } finally {
       setBusy(null);
     }
@@ -126,6 +148,7 @@ export default function AddJobPage() {
     try {
       const job = await jobsApi.create({
         ...formToJob(form),
+        title: inputs.title.trim(),
         company: { name: inputs.company.trim(), website: result.draft.company.website || fetched?.company_website || null },
         source_type: result.draft.source_type,
         ats_job_id: result.draft.ats_job_id ?? fetched?.ats_job_id ?? null,
@@ -156,7 +179,17 @@ export default function AddJobPage() {
     const notFound = meta ? JOB_FIELDS.filter((f) => meta[f.name]?.status === 'not_found').map((f) => f.label) : [];
     return (
       <>
-        <PageHeader title={`${inputs.title} at ${inputs.company}`} description={`${filled} of ${JOB_FIELDS.length} details extracted from the job description. Nothing was invented — missing details stay empty.`} />
+        <PageHeader title={inputs.title && inputs.company ? `${inputs.title} at ${inputs.company}` : 'Review job'} description={`${filled} of ${JOB_FIELDS.length} details extracted. Nothing was invented — missing details stay empty.`} />
+        <Card className="mb-4 max-w-4xl">
+          <div className="grid gap-3 p-5 sm:grid-cols-2">
+            <Field label="Company name *" error={!inputs.company.trim() ? 'Not found on the page — please enter it' : null}>
+              <input className="input" value={inputs.company} onChange={set('company')} />
+            </Field>
+            <Field label="Job role *" error={!inputs.title.trim() ? 'Not found on the page — please enter it' : null}>
+              <input className="input" value={inputs.title} onChange={(e) => (set('title')(e), edit('title', e.target.value))} />
+            </Field>
+          </div>
+        </Card>
         {result.existing_job_id && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
             This job is already saved. <Link to={`/jobs/${result.existing_job_id}`} className="font-medium underline">Open it</Link>
@@ -179,7 +212,7 @@ export default function AddJobPage() {
                 <Button variant="secondary" onClick={() => setResult(null)}>
                   Back
                 </Button>
-                <Button onClick={save} loading={busy === 'save'}>
+                <Button onClick={save} loading={busy === 'save'} disabled={!inputs.company.trim() || !inputs.title.trim()}>
                   Save job
                 </Button>
               </div>
@@ -195,9 +228,41 @@ export default function AddJobPage() {
     );
   }
 
+  if (mode === 'url') {
+    return (
+      <>
+        <PageHeader title="Add job" description="Paste the job posting URL. Company, role, the full description and all details are extracted automatically." />
+        <Card className="max-w-3xl">
+          <form onSubmit={extractFromUrl} className="space-y-4 p-5">
+            <Field label="Job posting URL" hint="Greenhouse, Lever, Ashby and most company career pages. LinkedIn, Naukri and Indeed don't allow automated access — use paste instead.">
+              <input className="input" type="url" required autoFocus value={inputs.url} onChange={set('url')} placeholder="https://jobs.lever.co/company/…" />
+            </Field>
+            {urlError && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                <p className="font-medium">Couldn't extract the job from this URL.</p>
+                <p className="mt-0.5">{urlError}</p>
+                <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => setMode('manual')}>
+                  Paste the job description instead
+                </Button>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <button type="button" onClick={() => setMode('manual')} className="text-sm text-zinc-500 hover:text-zinc-800 hover:underline dark:hover:text-zinc-200">
+                No URL? Paste the description
+              </button>
+              <Button type="submit" icon={Sparkles} loading={busy === 'extract'}>
+                Extract job
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </>
+    );
+  }
+
   return (
     <>
-      <PageHeader title="Add job" description="Three inputs. Everything else — skills, experience, location, salary, responsibilities — is extracted from the description." />
+      <PageHeader title="Add job" description="Company, role and the pasted description. Everything else — skills, experience, location, salary, responsibilities — is extracted." />
       <Card className="max-w-3xl">
         <form onSubmit={extract} className="space-y-4 p-5">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -221,7 +286,10 @@ export default function AddJobPage() {
             </div>
             {notice && <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">{notice}</p>}
           </div>
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between">
+            <button type="button" onClick={() => setMode('url')} className="text-sm text-zinc-500 hover:text-zinc-800 hover:underline dark:hover:text-zinc-200">
+              ← Use a job URL instead
+            </button>
             <Button type="submit" icon={Sparkles} disabled={!ready} loading={busy === 'extract'}>
               Extract details
             </Button>

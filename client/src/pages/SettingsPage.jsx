@@ -45,6 +45,8 @@ function PreferencesForm({ initial, onSaved }) {
         default_tone: form.default_tone,
         signature: form.signature,
         ai_data_consent: !!form.ai_data_consent,
+        linkedin_note_limit: Number(form.linkedin_note_limit),
+        max_followups: Number(form.max_followups),
       });
       onSaved(saved);
       toast.success('Settings saved');
@@ -74,6 +76,17 @@ function PreferencesForm({ initial, onSaved }) {
               </option>
             ))}
           </select>
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="LinkedIn invitation-note limit" hint="Free accounts: 200 characters (and a few personalised notes per month). Premium: 300.">
+          <select className="input" value={form.linkedin_note_limit} onChange={set('linkedin_note_limit')}>
+            <option value={200}>200 characters (free)</option>
+            <option value={300}>300 characters (Premium)</option>
+          </select>
+        </Field>
+        <Field label="Max follow-ups per thread" error={errors.max_followups}>
+          <input type="number" min={0} max={5} className="input" value={form.max_followups} onChange={set('max_followups')} />
         </Field>
       </div>
       <Field label="Email signature" error={errors.signature}>

@@ -56,12 +56,15 @@ export const followupService = {
   },
 
   /** Schedule a follow-up manually (e.g. another one after the first). */
-  async schedule(outreachId, { due_date }) {
+  async schedule(outreachId, { due_date, kind = 'followup' } = {}) {
     const o = await outreachRepository.findById(outreachId);
     if (!o) throw notFound('Outreach');
     if (!['sent', 'no_response'].includes(o.status)) throw badRequest('Follow-ups can be scheduled only after the first message was sent');
     const { followup_interval_days } = await settingsService.get();
-    const id = await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId), due_date: due_date || addDays(followup_interval_days), status: 'pending' });
+    // Never stack follow-ups: one open follow-up per thread at a time.
+    const open = (await followupRepository.forOutreach(outreachId)).find((f) => OPEN.includes(f.status));
+    if (open) return this.get(open.id);
+    const id = await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId), due_date: due_date || addDays(followup_interval_days), status: 'pending', kind });
     await syncNextDue(outreachId);
     await outreachRepository.addEvent(outreachId, 'followup_scheduled', { followup_id: id, due_date });
     return this.get(id);
@@ -75,12 +78,22 @@ export const followupService = {
     const o = await outreachRepository.findById(f.outreach_id);
     const ctx = await context(f);
     const days = Math.max(1, Math.round((Date.now() - new Date(String(o.sent_at).replace(' ', 'T') + 'Z')) / 86_400_000));
-    const prompt = `FACTS\n${ctx.facts.text}\n\nTASK\nWrite a brief, polite follow-up (40-90 words) to the message below, sent about ${days} day(s) ago with no reply.
-Channel: ${o.channel === 'email' ? 'email (subject null — it is sent as a reply in the same thread)' : 'LinkedIn message (subject null)'}. Tone: ${tone || o.tone || 'professional'}.
-Add at most one new relevant fact from the candidate facts. No guilt-tripping, no "just bumping this".${instructions ? `\nExtra instructions: ${instructions.slice(0, 500)}` : ''}
+    const extra = instructions ? `\nExtra instructions: ${instructions.slice(0, 500)}` : '';
+    const toneLine = `Tone: ${tone || o.tone || 'professional'}.`;
+    // Follow up on the most recent message actually sent in this thread (e.g. the referral request), not just the first one.
+    const lastSent = (await followupRepository.forOutreach(f.outreach_id)).filter((x) => x.status === 'sent' && x.body).at(-1);
+    const prompt =
+      f.kind === 'referral'
+        ? `FACTS\n${ctx.facts.text}\n\nTASK\nThe recipient accepted the candidate's LinkedIn connection request (note below). Write a LinkedIn message (60-120 words) asking whether they'd be comfortable referring the candidate for the role.
+Name the role and include the job posting URL if it is in the facts. Give the 2 most relevant candidate facts. Make it easy to say no. Subject null. ${toneLine}${extra}
 
-ORIGINAL MESSAGE:\n"""${(o.body || '').slice(0, 2000)}"""`;
-    const out = await generateStructured({ purpose: 'followup', system: OUTREACH_SYSTEM, prompt, schema: outreachOutput, temperature: 0.7 });
+CONNECTION NOTE:\n"""${(o.body || '').slice(0, 1000)}"""`
+        : `FACTS\n${ctx.facts.text}\n\nTASK\nWrite a brief, polite follow-up (40-90 words) to the message below, sent about ${days} day(s) ago with no reply.
+Channel: ${o.channel === 'email' ? 'email (subject null — it is sent as a reply in the same thread)' : 'LinkedIn message (subject null)'}. ${toneLine}
+Add at most one new relevant fact from the candidate facts. No guilt-tripping, no "just bumping this".${extra}
+
+PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
+    const out = await generateStructured({ purpose: f.kind === 'referral' ? 'referral_request' : 'followup', system: OUTREACH_SYSTEM, prompt, schema: outreachOutput, temperature: 0.7 });
     const subject = o.channel === 'email' ? (/^re:/i.test(o.subject || '') ? o.subject : `Re: ${o.subject}`) : null;
     await followupRepository.update(id, { subject, body: out.body.trim(), status: 'drafted', dismissed_flags: '[]' });
     await outreachRepository.addEvent(f.outreach_id, 'followup_drafted', { followup_id: id });

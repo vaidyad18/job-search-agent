@@ -248,6 +248,34 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
 - **LinkedIn queries:** 12+ role/seniority variations in priority order, plus the job's area and a team keyword.
 - **Tests:** 97 server (new `simpleJobAndEmail.test.js`) + 6 client. The Tomba response parsing has not been checked against the live API.
 
+## Update (2026-12-02): URL-only jobs, independent email discovery, outreach campaigns
+- **Root cause of missing emails:** `email_search`, blog and GitHub sources require `company.domain`. The 3-input/paste flow created companies with no website, so email discovery returned early. Fixed by `services/companies/domainResolver.js#resolveCompanyDomain`:
+  - Order: job URL root domain (must match the company name, not an ATS/job board) → JD mentions → search `"<Company>" official website`.
+  - Saves `website`/`domain`/`domain_source` (migration 9). Runs offline at job save and with search at discovery start; the discovery response includes `domain`.
+  - `companyService.upsert` sets `domain_source: provided`.
+- **Email search (`sources/emailSearch.js`):**
+  - Scans company directory paths directly (works with no search provider).
+  - Per-person queries (3 each) first, then company-wide role/speaker/author/publication/careers queries.
+  - Reads Tavily raw content or fetches up to 8 pages.
+  - `designationNear` picks up titles next to names; the source type is `company_website` for company pages.
+  - The first note line is a diagnostic summary. Defaults: `EMAIL_SEARCH_MAX_QUERIES` 16, `EMAIL_SEARCH_MAX_CONTACTS` 12.
+- **URL-only jobs:**
+  - `htmlExtract.parsePageTitle` handles "X at Acme", "Acme - X", "X | Acme Careers", "Job Application for X at Acme".
+  - Lever/Ashby/Greenhouse without a company name → the hosted posting page's og:site_name/title is read.
+  - The draft's `company.website` is guessed from the job URL only if the name matches.
+  - UI: URL field → Extract job → review (company/role editable, required) → Save. On failure: an error plus "Paste the job description instead" (manual 3-input mode).
+- **Campaigns** (migration 9: `campaigns`, `campaign_contacts`, `campaign_events`; `followups.kind` = followup|referral):
+  - `services/campaigns/stateMachine.js`: states discovered, draft_ready, connection_pending, connected, referral_pending, referral_sent, email_sent, replied, not_interested, closed. `followup_due` is an effective state, computed when an open follow-up is due or a connection check is overdue.
+  - `campaignService`: `view` (stats + rows + available contacts, with `sync` from outreach/follow-up/Gmail state), `prepare` (validates consent/profile/approved contacts, drafts a `linkedin_connection` outreach and/or an email outreach by role, skips email if already emailed for another job), `approveDrafts`, `start` (sends only ticked outreach ids whose recipients are confirmed in the request; stops at the daily limit), `action` (connection_sent, connection_accepted → referral draft via `followupService.schedule(kind referral)` + `generate`, prepare_referral, referral_sent (approve + mark sent + schedule next follow-up), replied/not_interested/close stop all channels), `sendEmail`.
+  - Routes: `/api/jobs/:id/campaign` (GET, `/prepare`, `/approve-drafts`, `/start`), `/api/campaign-contacts/:id/action|send-email`.
+- **Other changes:**
+  - `outreachService.setStatus('sent')` no longer creates a message follow-up for `linkedin_connection`.
+  - `followupService.schedule` never stacks open follow-ups.
+  - Referral and contextual follow-up prompts; the job URL is added to the J facts.
+  - Settings: `linkedin_note_limit` (200|300, default 200), `max_followups` (default 2).
+- **UI:** `pages/campaign/CampaignPage.jsx` (stats, Start Outreach Campaign, per-contact LinkedIn (you send) / Email (app sends after approval) panels, start modal listing exact emails); "Outreach campaign" button on the job page.
+- **Tests:** 107 server (new `campaign.test.js`, `urlJobAndDomain.test.js`) + 6 client.
+
 ## Current state (end of first build session, 2026-11-29)
 All 9 milestones are implemented and tested. The MVP is feature-complete.
 

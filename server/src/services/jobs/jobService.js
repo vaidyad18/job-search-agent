@@ -5,6 +5,8 @@ import { companyService } from '../companies/companyService.js';
 import { normalizeUrl } from '../../utils/normalize.js';
 import { notFound, conflict } from '../../utils/errors.js';
 import { extractJob, fetchJobDescription } from './extractionPipeline.js';
+import { resolveCompanyDomain } from '../companies/domainResolver.js';
+import { companyRepository } from '../../repositories/companyRepository.js';
 
 async function findDuplicate({ job_url, source_type, ats_job_id }, excludeId) {
   const norm = normalizeUrl(job_url);
@@ -35,6 +37,9 @@ export const jobService = {
       await applicationRepository.create(id, trx);
       return id;
     });
+    // Cheap, offline domain resolution (job URL / JD mentions) so email discovery has a domain to work with.
+    const job = await this.get(jobId);
+    if (!job.company_domain) await resolveCompanyDomain(await companyRepository.findById(job.company_id), job, { allowSearch: false });
     return this.get(jobId);
   },
 

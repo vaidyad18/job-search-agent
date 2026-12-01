@@ -4,109 +4,155 @@ import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { contactRepository } from '../../../repositories/contactRepository.js';
 import { domainFromUrl } from '../../../utils/normalize.js';
-import { levelPriority, isExcludedLevel } from '../../contacts/roles.js';
+import { levelPriority, isExcludedLevel, classifyLevel } from '../../contacts/roles.js';
 import { companyEmails, otherDomainEmails, emailMatchesName, emailsNearName, nameForEmail, HIRING_MAILBOX, sameOrgDomain } from '../emailFinder.js';
 
-const MAX_PAGE_FETCHES = 5;
+const MAX_PAGE_FETCHES = 8;
 const SOCIAL = /linkedin\.com|facebook\.com|twitter\.com|x\.com|instagram\.com|youtube\.com/;
+// Company-owned pages that often list people and their emails (fetched directly; no search provider needed).
+const DIRECTORY_PATHS = ['/team', '/about', '/about-us', '/people', '/contact', '/contact-us', '/leadership', '/speakers', '/authors', '/engineering', '/press'];
+const ROLES = ['engineering manager', 'hiring manager', 'tech lead', 'senior software engineer', 'software engineer'];
+
+/** "Name, Engineering Manager" / "Name — Senior Engineer" / "Name (Tech Lead)" → designation (only if it reads as a role). */
+export function designationNear(text, name) {
+  const i = String(text).indexOf(name);
+  if (i < 0) return null;
+  const after = text.slice(i + name.length, i + name.length + 70);
+  const m = after.match(/^\s*(?:[,(–—|-]|is|is an?|is the)\s*([A-Z][A-Za-z/&,.' -]{2,60}?)(?:\)|\s+at\s|\s*[,.;|<\n—–]|\s+-\s|$)/);
+  const d = m?.[1]?.trim();
+  return d && classifyLevel(d) !== 'other' ? d : null;
+}
+
+export function buildEmailQueries(company, d, people) {
+  const c = `"${company.name}"`;
+  const companyQs = [
+    ...ROLES.map((r) => `"@${d}" ${c} "${r}"`),
+    `site:${d} "@${d}"`,
+    `"@${d}" speaker OR author OR talk OR podcast`,
+    `"@${d}" ${c} github OR paper OR arxiv OR publication`,
+    `"@${d}" careers OR recruiting OR hiring`,
+  ];
+  const personQs = people.flatMap((p) => [`"${p.full_name}" "@${d}"`, `"${p.full_name}" ${c} email`, `"${p.full_name}" ${c} speaker OR author`]);
+  const out = [];
+  for (let i = 0; i < Math.max(companyQs.length, personQs.length); i++) {
+    if (personQs[i]) out.push(personQs[i]); // people first: per-person searches are the most productive
+    if (companyQs[i]) out.push(companyQs[i]);
+  }
+  return out;
+}
 
 /**
- * Finds publicly published professional emails on the company's domain — independently of LinkedIn.
- * 1) company-wide queries ("@acme.com" + engineering roles), 2) per-person queries for the top contacts without an email.
- * Emails are only attributed to a person when the address matches their name or appears right next to it.
- * Nothing is generated or guessed.
+ * Independent email discovery (does not depend on LinkedIn results or on Hunter/Tomba):
+ *  1. company directory pages on the company's own domain (works without any search provider);
+ *  2. web search: per-person queries for the top contacts without an email + company-wide role/speaker/author/publication queries;
+ *  3. reads result text (Tavily raw content) or fetches up to 8 promising pages (robots.txt-aware).
+ * Keeps only addresses on the company's domain; attributes an address to a person only by name match or proximity.
  */
 export default {
   type: 'email_search',
-  label: 'Public professional emails (web search & company pages)',
-  needsSearch: true,
-  async discover({ job, company }) {
+  label: 'Public professional emails (company pages & web search)',
+  async discover({ company }) {
     const notes = [];
-    if (!company.domain) return { candidates: [], notes: ['Company website/domain unknown — add it on the company page so emails can be matched to the company'], emailNotes: {} };
-    if (!search.configured()) return { candidates: [], notes: ['No search provider configured'], emailNotes: {} };
+    if (!company.domain) return { candidates: [], notes: ['Company website/domain unknown — emails can only be matched to a known company domain. Add the website on the company page.'], emailNotes: {} };
     const d = company.domain;
-    const c = `"${company.name}"`;
 
-    const existing = (await contactRepository.list({ company_id: company.id }))
-      .filter((x) => !x.email && x.review_status !== 'rejected' && !isExcludedLevel(x.role_level))
+    const people = (await contactRepository.list({ company_id: company.id }))
+      .filter((x) => !x.email && x.review_status !== 'rejected' && !isExcludedLevel(x.role_level) && !/inbox/i.test(x.full_name))
       .sort((a, b) => levelPriority(a.role_level) - levelPriority(b.role_level))
       .slice(0, env.EMAIL_SEARCH_MAX_CONTACTS);
 
-    const companyQueries = [`"@${d}" ${c} "engineering manager"`, `"@${d}" ${c} "software engineer"`, `"@${d}" ${c} "tech lead" OR "team lead"`, `"@${d}" careers OR recruiting OR hiring`, `site:${d} "@${d}"`];
-    const personQueries = existing.flatMap((p) => [`"${p.full_name}" "@${d}"`, `"${p.full_name}" ${c} email`]);
-    // Interleave so per-person searches aren't starved by the limit.
-    const queries = [];
-    for (let i = 0; i < Math.max(companyQueries.length, personQueries.length); i++) {
-      if (companyQueries[i]) queries.push(companyQueries[i]);
-      if (personQueries[i]) queries.push(personQueries[i]);
-    }
-    const { results, errors, skipped } = await search.many(queries, { num: 8, raw: true, limit: env.EMAIL_SEARCH_MAX_QUERIES });
-    for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
-    if (skipped) notes.push(`${skipped} email queries skipped (EMAIL_SEARCH_MAX_QUERIES limit)`);
-
-    // Collect texts: snippets/raw content, then fetch a few pages that look promising but had no raw content.
     const docs = [];
-    const toFetch = [];
-    for (const { items } of results) {
-      for (const it of items) {
-        if (SOCIAL.test(it.url)) continue;
-        const text = `${it.title}\n${it.snippet}\n${it.content || ''}`;
-        docs.push({ url: it.url, text });
-        if (!it.content && !toFetch.includes(it.url) && (sameOrgDomain(domainFromUrl(it.url), d) || text.includes(`@${d}`))) toFetch.push(it.url);
-      }
-    }
-    let fetched = 0;
-    for (const url of toFetch.slice(0, MAX_PAGE_FETCHES)) {
+    // 1. Company directory pages
+    let dirPages = 0;
+    for (const p of DIRECTORY_PATHS) {
       try {
-        const page = await fetchPage(url, { timeoutMs: 10000 });
+        const page = await fetchPage(`https://${d}${p}`, { timeoutMs: 8000 });
+        if (!/html/i.test(page.contentType) || docs.some((x) => x.url === page.url)) continue;
         docs.push({ url: page.url, text: htmlToText(page.body).slice(0, 60000) });
-        fetched++;
+        dirPages++;
       } catch {
-        /* robots.txt / unavailable: skip */
+        /* missing page or robots.txt */
       }
     }
 
+    // 2. Web search
+    let queriesRun = 0;
+    const searchedNames = new Set();
+    if (search.configured()) {
+      const queries = buildEmailQueries(company, d, people);
+      const { results, errors, skipped } = await search.many(queries, { num: 8, raw: true, limit: env.EMAIL_SEARCH_MAX_QUERIES });
+      queriesRun = results.length;
+      for (const r of results) for (const p of people) if (r.query.includes(`"${p.full_name}"`)) searchedNames.add(p.full_name);
+      for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
+      if (skipped) notes.push(`${skipped} email queries skipped (EMAIL_SEARCH_MAX_QUERIES=${env.EMAIL_SEARCH_MAX_QUERIES})`);
+      const toFetch = [];
+      for (const { items } of results) {
+        for (const it of items) {
+          if (SOCIAL.test(it.url)) continue;
+          const text = `${it.title}\n${it.snippet}\n${it.content || ''}`;
+          docs.push({ url: it.url, text });
+          const promising = sameOrgDomain(domainFromUrl(it.url), d) || text.includes(`@${d}`) || /speaker|author|team|people|contact/i.test(`${it.title} ${it.url}`);
+          if (!it.content && promising && !toFetch.includes(it.url) && !docs.some((x) => x.url === it.url && x.full)) toFetch.push(it.url);
+        }
+      }
+      for (const url of toFetch.slice(0, MAX_PAGE_FETCHES)) {
+        try {
+          const page = await fetchPage(url, { timeoutMs: 10000 });
+          docs.push({ url: page.url, text: htmlToText(page.body).slice(0, 60000), full: true });
+        } catch {
+          /* robots.txt / unavailable */
+        }
+      }
+    } else {
+      notes.push('No search provider configured — only company pages were scanned (set SEARCH_PROVIDER for much better email coverage)');
+    }
+
+    // 3. Extract + attribute
     const statusFor = (url) => (sameOrgDomain(domainFromUrl(url), d) ? 'verified_public' : 'public_unverified');
+    const found = new Map();
     const candidates = [];
-    const found = new Map(); // email → candidate
     let unattributed = 0;
     let foreign = 0;
+    let onDomain = 0;
     for (const doc of docs) {
       foreign += otherDomainEmails(doc.text, d);
       for (const email of companyEmails(doc.text, d)) {
+        onDomain++;
         if (found.has(email)) continue;
         const local = email.split('@')[0];
-        const owner = existing.find((p) => emailMatchesName(email, p.full_name) || emailsNearName(doc.text, p.full_name, d).includes(email));
+        const owner = people.find((p) => emailMatchesName(email, p.full_name) || emailsNearName(doc.text, p.full_name, d).includes(email));
         const name = owner?.full_name || nameForEmail(doc.text, email);
-        let cand = null;
+        let cand;
         if (name) {
-          cand = { full_name: name, designation: owner ? undefined : null, email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.6 };
+          cand = { full_name: name, designation: owner ? undefined : designationNear(doc.text, name), email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.6 };
         } else if (HIRING_MAILBOX.test(local)) {
           cand = { full_name: `${company.name} hiring inbox`, designation: 'Recruiting team inbox (not an individual)', email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.7, notes: 'Team mailbox published publicly.' };
         } else {
           unattributed++;
           continue;
         }
-        cand.source = { type: 'search_api', url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name'].filter(Boolean) };
+        cand.source = { type: sameOrgDomain(domainFromUrl(doc.url), d) ? 'company_website' : 'search_api', url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name', cand.designation && 'designation'].filter(Boolean) };
         found.set(email, cand);
         candidates.push(cand);
       }
     }
 
-    // Why-notes for each searched contact.
     const emailNotes = {};
-    for (const p of existing) {
-      const got = [...found.values()].find((x) => x.full_name === p.full_name);
-      const ran = results.filter((r) => r.query.includes(`"${p.full_name}"`)).length;
-      emailNotes[p.id] = got
-        ? null
-        : ran
-          ? `Searched ${ran} public quer${ran === 1 ? 'y' : 'ies'} and company pages; no published @${d} address for this person.`
-          : `Not searched this run (limit of ${env.EMAIL_SEARCH_MAX_CONTACTS} contacts / ${env.EMAIL_SEARCH_MAX_QUERIES} queries reached).`;
+    for (const p of people) {
+      if ([...found.values()].some((x) => x.full_name === p.full_name)) {
+        emailNotes[p.id] = null;
+        continue;
+      }
+      const where = [dirPages ? `${dirPages} company page(s)` : null, searchedNames.has(p.full_name) ? 'web searches for their name with @' + d : null].filter(Boolean).join(' and ');
+      emailNotes[p.id] = where
+        ? `Checked ${where}; no published @${d} address for this person (most companies don't publish individual emails).`
+        : search.configured()
+          ? `Not searched this run (limit of ${env.EMAIL_SEARCH_MAX_CONTACTS} contacts / ${env.EMAIL_SEARCH_MAX_QUERIES} queries reached).`
+          : `No company page lists this person's email, and no search provider is configured for a web search.`;
     }
-    notes.push(`Ran ${results.length} email quer${results.length === 1 ? 'y' : 'ies'}, read ${docs.length} result(s)${fetched ? ` and ${fetched} page(s)` : ''}; found ${found.size} @${d} address(es)`);
-    if (unattributed) notes.push(`${unattributed} @${d} address(es) found but not clearly tied to a named person — ignored`);
+    notes.unshift(`Domain ${d}: scanned ${dirPages} company page(s), ran ${queriesRun} search quer${queriesRun === 1 ? 'y' : 'ies'}, read ${docs.length} document(s); ${onDomain} @${d} mention(s), ${found.size} usable address(es)`);
+    if (unattributed) notes.push(`${unattributed} @${d} address(es) not clearly tied to a named person — ignored (never guessed)`);
     if (foreign) notes.push(`${foreign} address(es) on other domains ignored (company association check)`);
-    return { candidates, notes, emailNotes, partial: errors.length > 0 };
+    return { candidates, notes, emailNotes };
   },
 };

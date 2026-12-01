@@ -60,6 +60,7 @@ export function buildFacts({ profile, job, contact }) {
   if (job.required_skills.length) J.push(`Required skills: ${job.required_skills.join(', ')}`);
   if (job.nice_to_have_skills.length) J.push(`Nice-to-have skills: ${job.nice_to_have_skills.join(', ')}`);
   if (job.experience_text) J.push(`Experience asked: ${job.experience_text}`);
+  if (job.job_url) J.push(`Job posting URL: ${job.job_url}`);
   if (job.description) J.push(`Description excerpt: ${job.description.slice(0, 2500)}`);
 
   const C = [`Name: ${contact.full_name}`, `Works at: ${job.company_name}`];
@@ -70,9 +71,10 @@ export function buildFacts({ profile, job, contact }) {
   return { P, J, C, text: `CANDIDATE (P):\n${fmt('P', P)}\n\nJOB (J):\n${fmt('J', J)}\n\nRECIPIENT (C):\n${fmt('C', C)}` };
 }
 
-export function buildOutreachPrompt({ facts, channel, messageType, tone, instructions, previous }) {
+export function buildOutreachPrompt({ facts, channel, messageType, tone, instructions, previous, maxChars }) {
   const spec = MESSAGE_SPECS[messageType];
-  const limit = spec.maxChars ? `at most ${spec.maxChars} characters in total` : `${spec.words[0]}-${spec.words[1]} words`;
+  const max = maxChars || spec.maxChars;
+  const limit = max ? `at most ${max} characters in total (hard limit)` : `${spec.words[0]}-${spec.words[1]} words`;
   return `FACTS
 ${facts.text}
 

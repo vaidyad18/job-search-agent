@@ -11,6 +11,7 @@ import { EMAIL_PROVIDERS, configuredEmailProviders, findEmailWithProviders } fro
 import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { relevanceOutput, RELEVANCE_SYSTEM, buildRelevancePrompt } from '../../ai/prompts/contactRelevance.js';
 import { notFound } from '../../utils/errors.js';
+import { resolveCompanyDomain } from '../companies/domainResolver.js';
 import { logger } from '../../config/logger.js';
 
 const MAX_EMAIL_LOOKUPS = 5;
@@ -33,6 +34,9 @@ export const discoveryService = {
     if (!job) throw notFound('Job');
     const options = { include_excluded };
     const results = [];
+    // Email/blog/GitHub discovery all need the company's domain — resolve it first if unknown.
+    const dom = await resolveCompanyDomain(await companyRepository.findById(job.company_id), job);
+
     const touched = new Set();
     // People-finding sources first; email search last so it can look up emails for the people just found.
     const ordered = [...sourceTypes.filter((t) => t !== 'email_search'), ...sourceTypes.filter((t) => t === 'email_search')];
@@ -83,7 +87,7 @@ export const discoveryService = {
       }
     }
     if (ai_rank && getAiProvider().configured && touched.size) results.push(await this.aiRank(job));
-    return { results, contacts: await contactService.forJob(jobId) };
+    return { results, domain: { domain: dom.domain, source: dom.source, note: dom.note || null }, contacts: await contactService.forJob(jobId) };
   },
 
   /** Optional email-finder providers (Hunter / Tomba) for the highest-priority contacts still without an email. */

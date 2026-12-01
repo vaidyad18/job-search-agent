@@ -79,10 +79,19 @@ Pick one provider. Free tiers change often, so check each pricing page before si
 
 Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
 
+### Why emails used to be missing (fixed)
+- Email, blog and GitHub discovery only work when the company's **website/domain** is known. Jobs created from pasted text had none, so email discovery silently stopped.
+- The domain is now resolved automatically, in this order:
+  1. The job URL (when it's the company's own site).
+  2. Addresses or links mentioned in the JD.
+  3. A web search for the official site.
+- The resolved domain is shown on the Discover page. You can always set it on the company page.
+
 ### How emails are found (no paid provider needed)
-1. **Company-wide searches** such as `"@acme.com" "Acme" "engineering manager"`, `"@acme.com" careers`, `site:acme.com "@acme.com"`.
-2. **Per-person searches** for the top contacts without an email, such as `"Priya Rao" "@acme.com"`.
-3. **Reading the pages:** Tavily returns page text directly. With other providers, up to 5 promising pages are fetched, respecting robots.txt.
+0. **Company directory pages** (`/team`, `/about`, `/people`, `/contact`, `/leadership`, `/speakers`, `/authors`, …) are read directly. This works even without a search provider.
+1. **Company-wide searches** (role, speaker/author, GitHub/publication, careers) such as `"@acme.com" "Acme" "engineering manager"`, `"@acme.com" careers`, `site:acme.com "@acme.com"`.
+2. **Per-person searches** for the top contacts without an email (up to `EMAIL_SEARCH_MAX_CONTACTS`, default 12), such as `"Priya Rao" "@acme.com"`, `"Priya Rao" "Acme" email`, `"Priya Rao" "Acme" speaker OR author`.
+3. **Reading the pages:** Tavily returns page text directly. With other providers, up to 8 promising pages are fetched, respecting robots.txt.
 4. **Rules:**
    - Only addresses on the company's domain are kept.
    - Generic addresses (info@, support@ and similar) are ignored.
@@ -121,3 +130,19 @@ npm test
 | Gemini `429` / quota | You hit the free-tier limit; wait (daily quotas reset at midnight Pacific) or switch `GEMINI_MODEL` |
 | Gmail asks to reconnect weekly | Your OAuth app is in "Testing" mode; see GMAIL_SETUP.md |
 | Job URL can't be extracted | The site blocks bots, or the page needs JavaScript. Paste the description instead. |
+
+## Outreach campaigns
+Open a job and click **Outreach campaign**:
+1. **Start Outreach Campaign.** Pick approved contacts and the channels.
+   - The app drafts a LinkedIn connection note for each contact with a profile. The note stays within Settings → *LinkedIn invitation-note limit*: 200 characters for free accounts, 300 for Premium. Free accounts also get only a few personalised notes per month.
+   - It drafts an email for each contact with a verified or user-confirmed address.
+2. **Approve clean drafts.** Drafts with open fact-check flags stay as drafts until you fix them in the composer.
+3. **Review & start campaign.** The modal lists every email exactly as it will be sent (recipient, subject, body). Only the ones you tick are sent through Gmail, with the usual daily limit and duplicate protection.
+4. **LinkedIn is always manual:**
+   - Copy the note → Open profile → Connect → Add a note → Send → click **I sent it**.
+   - When they accept, click **They accepted**. A referral request is drafted. Copy it, send it from LinkedIn messaging, then click **I sent it**.
+   - The app never logs in to LinkedIn, never automates it, and never claims a LinkedIn action happened until you confirm it.
+5. **Follow-ups:**
+   - Scheduled from the last outreach date (Settings: follow-up interval, max follow-ups per thread), one at a time.
+   - Shown as *Follow-up due* and drafted/sent from the Follow-ups page.
+   - **Replied**, **Not interested** or **Close** stops every channel for that contact.

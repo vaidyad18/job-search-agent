@@ -20,11 +20,11 @@ export const companyService = {
     if (company) {
       const patch = {};
       if (!company.website && website && domain) patch.website = website;
-      if (!company.domain && domain) patch.domain = domain;
+      if (!company.domain && domain) Object.assign(patch, { domain, domain_source: 'provided' });
       if (Object.keys(patch).length) company = await companyRepository.update(company.id, patch, db);
       return { company, created: false };
     }
-    company = await companyRepository.create({ name: name.trim(), normalized_name: normalized, website: domain ? website : null, domain }, db);
+    company = await companyRepository.create({ name: name.trim(), normalized_name: normalized, website: domain ? website : null, domain, domain_source: domain ? 'provided' : null }, db);
     return { company, created: true };
   },
 

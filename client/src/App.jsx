@@ -14,6 +14,7 @@ import CompaniesPage from './pages/companies/CompaniesPage.jsx';
 import CompanyDetailPage from './pages/companies/CompanyDetailPage.jsx';
 import OutreachPage from './pages/outreach/OutreachPage.jsx';
 import FollowupsPage from './pages/FollowupsPage.jsx';
+import CampaignPage from './pages/campaign/CampaignPage.jsx';
 import OutreachComposerPage from './pages/outreach/OutreachComposerPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="jobs/new" element={<AddJobPage />} />
         <Route path="jobs/:jobId" element={<JobDetailPage />} />
         <Route path="jobs/:jobId/discover" element={<DiscoverContactsPage />} />
+        <Route path="jobs/:jobId/campaign" element={<CampaignPage />} />
         <Route path="companies" element={<CompaniesPage />} />
         <Route path="companies/:companyId" element={<CompanyDetailPage />} />
         <Route path="contacts" element={<ContactsPage />} />

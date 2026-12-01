@@ -9,6 +9,7 @@ import contactRoutes from './contacts.js';
 import outreachRoutes from './outreach.js';
 import gmailRoutes from './gmail.js';
 import followupRoutes from './followups.js';
+import { jobCampaignRoutes, campaignContactRoutes } from './campaigns.js';
 import { discoveryService } from '../services/discovery/discoveryService.js';
 import companyRoutes from './companies.js';
 import applicationRoutes, { interviewRoutes } from './applications.js';
@@ -25,7 +26,9 @@ router.get('/integrations/status', (_req, res) => res.json(integrationStatus()))
 router.use('/settings', settingsRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/profile', profileRoutes);
+router.use('/jobs/:id/campaign', jobCampaignRoutes);
 router.use('/jobs', jobRoutes);
+router.use('/campaign-contacts', campaignContactRoutes);
 router.use('/contacts', contactRoutes);
 router.use('/outreach', outreachRoutes);
 router.use('/gmail', gmailRoutes);

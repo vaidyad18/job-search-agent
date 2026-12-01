@@ -13,6 +13,11 @@ import { followupRepository } from '../../repositories/followupRepository.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
 const EDITABLE = ['draft', 'approved'];
+/** LinkedIn invitation-note limit from settings (200 for free accounts, 300 for Premium). */
+async function noteLimit(messageType) {
+  if (messageType !== 'linkedin_connection') return MESSAGE_SPECS[messageType]?.maxChars ?? null;
+  return (await settingsService.get()).linkedin_note_limit;
+}
 
 async function loadContext(jobId, contactId) {
   const [job, contact, profile] = await Promise.all([jobRepository.findById(jobId), contactRepository.findById(contactId), profileService.getFull()]);
@@ -48,7 +53,7 @@ async function aiGenerate(ctx, { channel, messageType, tone, instructions, previ
   const out = await generateStructured({
     purpose: `outreach_${messageType}`,
     system: OUTREACH_SYSTEM,
-    prompt: buildOutreachPrompt({ facts: ctx.facts, channel, messageType, tone, instructions, previous }),
+    prompt: buildOutreachPrompt({ facts: ctx.facts, channel, messageType, tone, instructions, previous, maxChars: await noteLimit(messageType) }),
     schema: outreachOutput,
     temperature: 0.7,
   });
@@ -78,7 +83,7 @@ export const outreachService = {
       versions,
       claims,
       open_claims: claims.filter((c) => c.status === 'unsupported').length,
-      warnings: lintMessage({ channel: o.channel, messageType: o.message_type, subject: o.subject, body: o.body || '', maxChars: spec?.maxChars, words: spec?.words }),
+      warnings: lintMessage({ channel: o.channel, messageType: o.message_type, subject: o.subject, body: o.body || '', maxChars: await noteLimit(o.message_type), words: spec?.words }),
       events,
       emails,
       followups,
@@ -163,7 +168,8 @@ export const outreachService = {
     const open = await outreachRepository.openClaimCount(o.current_version_id);
     if (open) throw new AppError(422, `Resolve ${open} flagged claim${open > 1 ? 's' : ''} first: edit the message or confirm each one is true.`, { code: 'UNSUPPORTED_CLAIMS' });
     const spec = MESSAGE_SPECS[o.message_type];
-    if (spec.maxChars && o.body.length > spec.maxChars) throw badRequest(`LinkedIn connection notes must be ${spec.maxChars} characters or fewer`);
+    const max = await noteLimit(o.message_type);
+    if (max && o.body.length > max) throw badRequest(`LinkedIn connection notes must be ${max} characters or fewer (Settings → LinkedIn note limit)`);
     await outreachRepository.update(id, { status: 'approved', approved_at: getDb().fn.now() });
     await outreachRepository.addEvent(id, 'approved');
     return this.get(id);
@@ -206,7 +212,8 @@ outreachService.setStatus = async function setStatus(id, { status, note }) {
     if (status === 'sent') patch.sent_at = trx.fn.now();
     if (status === 'replied') patch.replied_at = trx.fn.now();
     await outreachRepository.update(id, patch, trx);
-    if (status === 'sent') {
+    // A connection note gets no message follow-up (you can't message until they accept); campaigns track acceptance instead.
+    if (status === 'sent' && o.message_type !== 'linkedin_connection') {
       await followupRepository.create({ outreach_id: id, sequence_no: await followupRepository.nextSequence(id, trx), due_date: _addDays(followup_interval_days), status: 'pending' }, trx);
     }
     // A reply or a final outcome closes any open follow-ups.

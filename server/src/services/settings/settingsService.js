@@ -7,6 +7,8 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   default_tone: 'professional',
   signature: '',
   ai_data_consent: false,
+  linkedin_note_limit: 200, // free LinkedIn accounts: 200 chars; Premium: 300
+  max_followups: 2,
 });
 
 export const settingsUpdateSchema = z
@@ -16,6 +18,8 @@ export const settingsUpdateSchema = z
     default_tone: z.enum(['professional', 'friendly', 'concise', 'enthusiastic']),
     signature: z.string().max(1000),
     ai_data_consent: z.boolean(),
+    linkedin_note_limit: z.union([z.literal(200), z.literal(300)]),
+    max_followups: z.number().int().min(0).max(5),
   })
   .partial()
   .strict();

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, ExternalLink, Pencil, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Pencil, Trash2, Users, Rocket } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
 import Modal from '../../components/shared/Modal.jsx';
@@ -152,8 +152,13 @@ export default function JobDetailPage() {
                       </a>
                     )}
                     <Link to={`/jobs/${job.id}/discover`}>
-                      <Button size="sm" icon={Users}>
+                      <Button size="sm" variant="secondary" icon={Users}>
                         Find contacts
+                      </Button>
+                    </Link>
+                    <Link to={`/jobs/${job.id}/campaign`}>
+                      <Button size="sm" icon={Rocket}>
+                        Outreach campaign
                       </Button>
                     </Link>
                   </div>

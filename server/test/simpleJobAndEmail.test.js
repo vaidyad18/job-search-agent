@@ -136,7 +136,7 @@ describe('email discovery without Hunter', () => {
     __setSearchConfigured(false);
     const s = await setup();
     res = await api.post(`/api/jobs/${s.job.id}/discover`).send({ sources: ['email_search', 'job_posting'] });
-    expect(res.body.results.find((r) => r.source === 'email_search').notes[0]).toMatch(/No search provider/);
+    expect(res.body.results.find((r) => r.source === 'email_search').notes.join(' ')).toMatch(/No search provider configured — only company pages/);
     expect(res.body.results.find((r) => r.source === 'job_posting').status).toBe('ok'); // other sources still run
   });
 

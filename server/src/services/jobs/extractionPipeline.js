@@ -1,7 +1,7 @@
 import { detectAts } from '../../integrations/ats/index.js';
 import { fetchPage } from '../../utils/http.js';
 import { extractJsonLdJob } from './jsonld.js';
-import { extractFromHtml } from './htmlExtract.js';
+import { extractFromHtml, parsePageTitle } from './htmlExtract.js';
 import { detectSkills, detectExperience } from './keywords.js';
 import { parseSections } from './sections.js';
 import { detectSalary, detectEducation, detectWorkMode, detectEmploymentType, detectLocation, detectCompany, inferSeniority, inferJobCategory, detectApplyUrl } from './facts.js';
@@ -10,6 +10,7 @@ import { jobParseOutput, JOB_SYSTEM, buildJobPrompt } from '../../ai/prompts/job
 import { AppError } from '../../utils/errors.js';
 import { domainFromUrl, normalizeLinkedInProfile } from '../../utils/normalize.js';
 import { logger } from '../../config/logger.js';
+import { rootDomain, domainMatchesCompany } from '../companies/domainResolver.js';
 
 /** Sites whose terms or technical measures restrict automated access → paste-only. */
 const RESTRICTED = [/(^|\.)linkedin\.com$/, /(^|\.)naukri\.com$/, /(^|\.)indeed\.[a-z.]+$/, /(^|\.)glassdoor\.[a-z.]+$/, /(^|\.)wellfound\.com$/, /(^|\.)instahyre\.com$/];
@@ -84,6 +85,17 @@ async function gather({ url, text }) {
         }
       }
       base.job_url ||= url;
+      if (!base.company_name && base.source_type && ['lever', 'ashby', 'greenhouse'].includes(base.source_type)) {
+        try {
+          const page = await fetchPage(base.job_url || url, { timeoutMs: 10000 });
+          const h = extractFromHtml(page.body, page.url);
+          const p = parsePageTitle(h.raw?.pageTitle);
+          base.company_name = h.company_name || p.company || null;
+          if (base.company_name) steps.push({ step: 'posting_page_title', status: 'ok', note: 'Company name read from the posting page' });
+        } catch {
+          /* best effort */
+        }
+      }
     }
   }
   if (text) {
@@ -245,7 +257,7 @@ export async function extractJob({ url, text, company_name, title }) {
   for (const f of Object.keys(JOB_FIELDS)) if (!meta[f]) meta[f] = { status: 'not_found', confidence: 0, source: null };
 
   const result = {
-    company: { name: draft.company_name || null, website: base.company_website || null },
+    company: { name: draft.company_name || null, website: base.company_website || guessWebsite(base.job_url, draft.company_name) },
     title: draft.title || null,
     description: jd,
     original_description: jd,
@@ -262,6 +274,12 @@ export async function extractJob({ url, text, company_name, title }) {
 export async function fetchJobDescription(url) {
   const { base, steps } = await gather({ url });
   return { description: base.description, title: base.title || null, company_name: base.company_name || null, company_website: base.company_website || null, job_url: base.job_url || url, application_url: base.application_url || null, source_type: base.source_type, ats_job_id: base.ats_job_id || null, steps };
+}
+
+/** The job URL's own domain is the company website only when it's not an ATS and its name matches the company. */
+function guessWebsite(jobUrl, companyName) {
+  const d = rootDomain(domainFromUrl(jobUrl));
+  return d && companyName && domainMatchesCompany(d, companyName) ? `https://${d}` : null;
 }
 
 const pickDefined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== ''));
