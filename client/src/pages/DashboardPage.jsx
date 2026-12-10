@@ -1,191 +1,128 @@
-import { useState } from 'react';
-import { Link } from 'react-router';
-import { Briefcase, ClipboardList, Users, Mail, Share2, MessageSquareReply, CalendarCheck, Trophy, CalendarClock, Send, UserCheck, Plus, RotateCcw } from 'lucide-react';
-import PageHeader from '../components/layout/PageHeader.jsx';
-import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../components/ui/index.jsx';
-import BarList from '../components/shared/BarList.jsx';
-import { useAsync } from '../hooks/useAsync.js';
-import { useDebounced } from '../hooks/useDebounced.js';
-import { systemApi } from '../api/system.js';
-import { companiesApi } from '../api/jobs.js';
-import { APPLICATION_STATUSES, OUTREACH_STATUSES, CHANNELS, optionLabel } from '../lib/constants.js';
-import { formatDate, parseDbDate } from '../lib/format.js';
-import { cn } from '../lib/cn.js';
 
-const STATS = [
-  { key: 'jobs', label: 'Jobs saved', icon: Briefcase, to: '/jobs' },
-  { key: 'applications', label: 'Applications', icon: ClipboardList, to: '/applications' },
-  { key: 'applied', label: 'Applications submitted', icon: Send, to: '/applications' },
-  { key: 'recruitersContacted', label: 'Recruiters contacted', icon: UserCheck, to: '/outreach' },
-  { key: 'contacts', label: 'Contacts discovered', icon: Users, to: '/contacts' },
-  { key: 'emailsSent', label: 'Emails sent', icon: Mail, to: '/outreach?channel=email' },
-  { key: 'linkedinSent', label: 'LinkedIn messages sent', icon: Share2, to: '/outreach' },
-  { key: 'replies', label: 'Replies received', icon: MessageSquareReply, to: '/outreach' },
-  { key: 'interviews', label: 'Interviews', icon: CalendarCheck, to: '/applications' },
-  { key: 'offers', label: 'Offers', icon: Trophy, to: '/applications' },
-  { key: 'followupsDue', label: 'Follow-ups due', icon: CalendarClock, to: '/followups', attention: true },
-];
-const EMPTY = { search: '', company_id: '', application_status: '', outreach_status: '', channel: '', from: '', to: '' };
-const FUNNEL_LABEL = { drafted: 'Drafted', approved: 'Approved', sent: 'Sent', replied: 'Replied' };
+import { Link } from 'react-router';
+import {
+  BriefcaseBusiness,
+  Users,
+  Mail,
+  ArrowRight,
+  Search,
+  Clock,
+} from 'lucide-react';
 
 export default function DashboardPage() {
-  const [f, setF] = useState(EMPTY);
-  const search = useDebounced(f.search);
-  const companies = useAsync(() => companiesApi.list(), []);
-  const state = useAsync(() => systemApi.dashboardSummary({ ...f, search }), [search, f.company_id, f.application_status, f.outreach_status, f.channel, f.from, f.to]);
-  const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
-  const filtered = Object.values(f).some(Boolean);
-
   return (
-    <>
-      <PageHeader
-        title="Dashboard"
-        description="Your job search at a glance."
-        actions={
-          <Link to="/jobs/new">
-            <Button icon={Plus}>Add job</Button>
+    <div className="space-y-8">
+      <section>
+        <p className="text-sm font-medium text-indigo-600 dark:text-indigo-400">
+          JOB SEARCH WORKSPACE
+        </p>
+
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-zinc-900 dark:text-white">
+          Find the right people. Get referred.
+        </h1>
+
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+          Paste a job posting, discover relevant employees at the company,
+          and reach out to them through personalized emails.
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-indigo-100 bg-indigo-50 p-6 dark:border-indigo-500/20 dark:bg-indigo-500/5 sm:p-8">
+        <div className="max-w-2xl">
+          <div className="flex size-11 items-center justify-center rounded-xl bg-indigo-600 text-white">
+            <BriefcaseBusiness className="size-5" />
+          </div>
+
+          <h2 className="mt-5 text-xl font-semibold text-zinc-900 dark:text-white">
+            Start with a job posting
+          </h2>
+
+          <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+            Add a job URL or paste its description. The agent will extract
+            the job details so you can discover employees at that company.
+          </p>
+
+          <Link
+            to="/jobs/new"
+            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-medium text-white transition hover:bg-indigo-700"
+          >
+            Find referral contacts
+            <ArrowRight className="size-4" />
           </Link>
-        }
-      />
-      <div className="mb-5 flex flex-wrap gap-2">
-        <input className="input max-w-52" placeholder="Job title or company" value={f.search} onChange={set('search')} aria-label="Search" />
-        <select className="input w-auto" value={f.company_id} onChange={set('company_id')} aria-label="Company">
-          <option value="">All companies</option>
-          {(companies.data || []).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <select className="input w-auto" value={f.application_status} onChange={set('application_status')} aria-label="Application status">
-          <option value="">Any application status</option>
-          {APPLICATION_STATUSES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-        <select className="input w-auto" value={f.outreach_status} onChange={set('outreach_status')} aria-label="Outreach status">
-          <option value="">Any outreach status</option>
-          {OUTREACH_STATUSES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-        <select className="input w-auto" value={f.channel} onChange={set('channel')} aria-label="Channel">
-          <option value="">All channels</option>
-          {CHANNELS.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-        <input type="date" className="input w-auto" value={f.from} onChange={set('from')} aria-label="From" />
-        <input type="date" className="input w-auto" value={f.to} onChange={set('to')} aria-label="To" />
-        {filtered && (
-          <Button variant="ghost" icon={RotateCcw} onClick={() => setF(EMPTY)}>
-            Reset
-          </Button>
-        )}
-      </div>
+        </div>
+      </section>
 
-      <AsyncBoundary state={state}>
-        {(d) => {
-          const sent = d.funnel.find((x) => x.stage === 'sent').count;
-          return (
-            <div className={cn('space-y-6 transition-opacity', state.loading && 'opacity-60')}>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {STATS.map(({ key, label, icon: Icon, to, attention }) => (
-                  <Link key={key} to={to}>
-                    <Card className="p-4 transition-colors hover:border-zinc-300 dark:hover:border-zinc-700">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{label}</span>
-                        <Icon className="size-4 text-zinc-400" />
-                      </div>
-                      <div className="mt-2 flex items-center gap-2">
-                        <span className="text-2xl font-semibold tabular-nums">{d.stats[key]}</span>
-                        {attention && d.stats[key] > 0 && <Badge tone="amber">Action needed</Badge>}
-                      </div>
-                    </Card>
-                  </Link>
-                ))}
-              </div>
+      <section>
+        <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">
+          Your workflow
+        </h2>
 
-              <div className="grid gap-6 lg:grid-cols-2">
-                <Card>
-                  <CardHeader title="Application pipeline" description="Applications by current status" />
-                  <div className="p-5">
-                    <BarList ariaLabel="Applications by status" rows={d.pipeline.map((p) => ({ key: p.status, label: optionLabel(APPLICATION_STATUSES, p.status), value: p.count }))} />
-                  </div>
-                </Card>
-                <Card>
-                  <CardHeader title="Outreach funnel" description="How many messages reached each stage" />
-                  <div className="p-5">
-                    <BarList
-                      ariaLabel="Outreach funnel"
-                      rows={d.funnel.map((x) => ({
-                        key: x.stage,
-                        label: FUNNEL_LABEL[x.stage],
-                        value: x.count,
-                        note: x.stage === 'replied' && sent ? `${Math.round((x.count / sent) * 100)}% reply rate` : null,
-                      }))}
-                    />
-                  </div>
-                </Card>
-              </div>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          Three simple steps to start your outreach.
+        </p>
 
-              <div className="grid gap-6 lg:grid-cols-2">
-                <Card>
-                  <CardHeader title="Follow-ups due soon" action={<Link to="/followups" className="text-xs text-indigo-600 hover:underline dark:text-indigo-400">All follow-ups</Link>} />
-                  {d.dueFollowups.length === 0 ? (
-                    <p className="p-5 text-sm text-zinc-500">Nothing due in the next 3 days.</p>
-                  ) : (
-                    <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                      {d.dueFollowups.map((x) => (
-                        <li key={x.id}>
-                          <Link to={`/followups?open=${x.id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                            <span className="min-w-0">
-                              <span className="font-medium">{x.contact_name}</span>
-                              <span className="block truncate text-xs text-zinc-500">
-                                {x.job_title} · {x.company_name} · {x.channel === 'email' ? 'Email' : 'LinkedIn'}
-                              </span>
-                            </span>
-                            <span className="text-xs whitespace-nowrap text-zinc-500">{formatDate(x.due_date)}</span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
-                <Card>
-                  <CardHeader title="Upcoming interviews" />
-                  {d.upcomingInterviews.length === 0 ? (
-                    <p className="p-5 text-sm text-zinc-500">No interviews scheduled.</p>
-                  ) : (
-                    <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                      {d.upcomingInterviews.map((i) => (
-                        <li key={i.id}>
-                          <Link to={`/jobs/${i.job_id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                            <span className="min-w-0">
-                              <span className="font-medium">{i.job_title}</span>
-                              <span className="block truncate text-xs text-zinc-500">
-                                {i.company_name}
-                                {i.round && ` · ${i.round}`}
-                              </span>
-                            </span>
-                            <span className="text-xs whitespace-nowrap text-zinc-500">{parseDbDate(i.scheduled_at)?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
-              </div>
-            </div>
-          );
-        }}
-      </AsyncBoundary>
-    </>
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <Search className="size-5 text-indigo-600 dark:text-indigo-400" />
+
+            <h3 className="mt-4 font-semibold text-zinc-900 dark:text-white">
+              1. Discover people
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+              Find SDE1s, SDE2s, engineering managers, tech leads and CTOs.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <Users className="size-5 text-indigo-600 dark:text-indigo-400" />
+
+            <h3 className="mt-4 font-semibold text-zinc-900 dark:text-white">
+              2. Review contacts
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+              Check their roles, profile sources and email eligibility.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <Mail className="size-5 text-indigo-600 dark:text-indigo-400" />
+
+            <h3 className="mt-4 font-semibold text-zinc-900 dark:text-white">
+              3. Send emails
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+              Personalize your templates and send emails to selected contacts.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex items-start gap-3">
+          <Clock className="mt-0.5 size-5 text-zinc-400" />
+
+          <div>
+            <h3 className="font-medium text-zinc-900 dark:text-white">
+              Follow up consistently
+            </h3>
+
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+              Keep track of your outreach and pending follow-ups.
+            </p>
+          </div>
+        </div>
+
+        <Link
+          to="/followups"
+          className="inline-flex items-center gap-2 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+        >
+          View follow-ups
+          <ArrowRight className="size-4" />
+        </Link>
+      </section>
+    </div>
   );
 }
