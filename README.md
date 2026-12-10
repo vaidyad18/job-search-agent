@@ -92,4 +92,6 @@ client/src   api · components (layout, ui, shared) · context · hooks · lib �
 docs/        SETUP.md · GMAIL_SETUP.md
 ```
 
+For a complete end-to-end explanation (what, how and why for every module), read **[docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md)**.
+
 See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for architecture decisions, module details and status.
