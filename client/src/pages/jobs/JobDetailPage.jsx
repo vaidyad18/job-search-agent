@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, ExternalLink, Pencil, Trash2, Users, Rocket } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ExternalLink, FileText, Pencil, Trash2, Users, Rocket } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
 import Modal from '../../components/shared/Modal.jsx';
@@ -35,6 +35,48 @@ function Meta({ label, children }) {
       <dt className="text-xs text-zinc-500">{label}</dt>
       <dd className="mt-0.5 text-sm">{children}</dd>
     </div>
+  );
+}
+
+/** Jobs saved with company + role only: say so plainly, and let the user paste the JD whenever they have it. */
+function MissingDescription({ jobId, onAdded }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function add() {
+    setBusy(true);
+    try {
+      const { job, warnings } = await jobsApi.addDescription(jobId, text);
+      onAdded(job);
+      setText('');
+      toast.success(warnings?.length ? 'Job description added — review the extracted details' : 'Job description added');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="border-amber-300 dark:border-amber-500/30">
+      <div className="space-y-3 p-5">
+        <div className="flex items-start gap-2 text-sm text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <div>
+            <p className="font-medium">No job description saved yet</p>
+            <p className="mt-0.5">
+              Contacts are found from the company and role only, and messages are general referral requests built from your profile — no skills or requirements are assumed. Paste the
+              full description to get role-specific matching and messages.
+            </p>
+          </div>
+        </div>
+        <textarea className="input" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the full job description" aria-label="Job description" />
+        <div className="flex justify-end">
+          <Button size="sm" icon={FileText} onClick={add} loading={busy} disabled={text.trim().length < 50}>
+            Add job description
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -104,6 +146,7 @@ export default function JobDetailPage() {
 
           <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
             <div className="space-y-6">
+              {(job.description || '').trim().length < 50 && <MissingDescription jobId={jobId} onAdded={(updated) => state.setData((d) => ({ ...d, job: updated }))} />}
               <Card>
                 <div className="p-5">
                   <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
@@ -199,7 +242,7 @@ export default function JobDetailPage() {
               )}
               <Card>
                 <CardHeader title="Job description" />
-                <div className="p-5 text-sm leading-relaxed whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{job.description || 'No description.'}</div>
+                <div className="p-5 text-sm leading-relaxed whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{job.description || 'No job description saved.'}</div>
                 {job.original_description && job.original_description !== job.description && (
                   <details className="border-t border-zinc-200 px-5 py-3 text-sm dark:border-zinc-800">
                     <summary className="cursor-pointer text-zinc-500">Original job description (as extracted)</summary>

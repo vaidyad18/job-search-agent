@@ -11,6 +11,7 @@ import { sendService } from '../gmail/sendService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { profileService } from '../profile/profileService.js';
 import { aiConsentSatisfied } from '../../ai/index.js';
+import { hasJobDescription } from '../../ai/prompts/outreach.js';
 import { TERMINAL, ACTIONS, AWAITING_REPLY, canTransition } from './stateMachine.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
@@ -142,7 +143,9 @@ export const campaignService = {
   async prepare(jobId, { contact_ids, channels = { linkedin: true, email: true }, tone = 'professional' } = {}) {
     const job = await jobRepository.findById(jobId);
     if (!job) throw notFound('Job');
-    if (!job.description?.trim()) throw badRequest('This job has no description to personalise messages with');
+    // No JD is fine: drafts become generic-but-personal referral requests built from the profile, role and company,
+    // and the guardrail flags any claim about the posting's requirements (see buildFacts / checkClaims).
+    const jdMissing = !hasJobDescription(job);
     const settings = await settingsService.get();
     if (!aiConsentSatisfied(settings)) throw new AppError(412, 'Enable "Allow sending profile and resume data to a cloud AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
     const profile = await profileService.getFull();
@@ -204,7 +207,7 @@ export const campaignService = {
       }
       results.push(r);
     }
-    return { ...(await this.view(jobId)), prepared: results };
+    return { ...(await this.view(jobId)), prepared: results, jd_missing: jdMissing };
   },
 
   /** Approve every draft that has no unresolved fact-check flags; report the ones that need attention. */

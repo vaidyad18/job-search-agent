@@ -1,4 +1,6 @@
 import { detectAts } from '../../integrations/ats/index.js';
+import { fetchJob as fetchOracleJob, oracleRefsFromPage } from '../../integrations/ats/oracle.js';
+import { JOB_SOURCE_TYPES } from '../../db/enums.js';
 import { fetchPage } from '../../utils/http.js';
 import { extractJsonLdJob } from './jsonld.js';
 import { extractFromHtml, parsePageTitle } from './htmlExtract.js';
@@ -72,6 +74,7 @@ async function gather({ url, text }) {
           if (ld?.description) {
             base = { ...ld, ...pickDefined(base) };
             steps.push({ step: 'jsonld', status: 'ok' });
+            await supplementFromOracle(base, page.body, steps);
           } else {
             steps.push({ step: 'jsonld', status: 'not_found' });
             const html = extractFromHtml(page.body, page.url);
@@ -103,7 +106,9 @@ async function gather({ url, text }) {
     steps.push({ step: 'pasted_text', status: 'ok' });
   }
   if (!base.description || base.description.length < 50) {
-    throw new AppError(422, 'Could not extract a job description from this URL. Paste the job description instead.', { code: 'PASTE_REQUIRED', details: { steps } });
+    // Recoverable: whatever was found (never guessed) is returned so the user can save the job with basic details.
+    const partial = pickDefined({ title: base.title, company_name: base.company_name, location: base.location, job_url: base.job_url || url });
+    throw new AppError(422, 'Could not extract a job description from this URL. Paste the job description instead, or save the job with basic details.', { code: 'PASTE_REQUIRED', details: { steps, partial } });
   }
   return { base, steps };
 }
@@ -116,6 +121,7 @@ async function gather({ url, text }) {
 export async function extractJob({ url, text, company_name, title }) {
   const { base, steps } = await gather({ url, text });
   const warnings = [];
+  for (const c of base.conflicts || []) warnings.push(`Sources disagree on ${c.label}: ${c.values.map((v) => `${v.value} (${v.source})`).join(' vs ')}. Please confirm.`);
   const jd = base.description;
   const ground = makeGround(jd);
   const draft = {};
@@ -134,7 +140,9 @@ export async function extractJob({ url, text, company_name, title }) {
   const structSrc = base.source_type === 'manual' ? null : base.source_type;
   if (structSrc) {
     const c = structSrc === 'html' ? 0.7 : CONF.structured; // page <h1>/og tags are weaker than ATS/JSON-LD
-    for (const f of ['title', 'location', 'department', 'employment_type', 'workplace_type', 'experience_text', 'application_url']) set(f, base[f], 'explicit', c, structSrc);
+    const conflicted = new Set((base.conflicts || []).map((x) => x.field));
+    for (const f of ['title', 'location', 'department', 'employment_type', 'workplace_type', 'experience_text', 'application_url'])
+      set(f, base[f], 'explicit', conflicted.has(f) ? CONF.guess : base.field_sources?.[f] ? CONF.structured : c, base.field_sources?.[f] || structSrc);
     set('company_name', base.company_name, 'explicit', c, structSrc);
     if (base.salary) {
       set('salary_min', base.salary.min, 'explicit', CONF.structured, structSrc);
@@ -143,8 +151,8 @@ export async function extractJob({ url, text, company_name, title }) {
       set('salary_period', base.salary.period, 'explicit', CONF.structured, structSrc);
     }
     set('education_requirements', base.education, 'explicit', CONF.structured, structSrc);
-    set('responsibilities', base.responsibilities_hint, 'explicit', CONF.structured, structSrc);
-    set('qualifications', base.qualifications_hint, 'explicit', CONF.structured, structSrc);
+    set('responsibilities', base.responsibilities_hint, 'explicit', CONF.structured, base.field_sources?.responsibilities || structSrc);
+    set('qualifications', base.qualifications_hint, 'explicit', CONF.structured, base.field_sources?.qualifications || structSrc);
     set('benefits', base.benefits_hint, 'explicit', CONF.structured, structSrc);
   }
   set('job_url', base.job_url, 'explicit', CONF.structured, url ? 'url' : 'text');
@@ -261,10 +269,12 @@ export async function extractJob({ url, text, company_name, title }) {
     title: draft.title || null,
     description: jd,
     original_description: jd,
-    source_type: base.source_type || 'manual',
+    // Stored source_type is a fixed DB enum; adapters without their own value (Oracle HCM) are stored as 'html'
+    // ("read from the public posting") and keep their real provenance in field_meta / raw_extraction.
+    source_type: JOB_SOURCE_TYPES.includes(base.source_type) ? base.source_type : 'html',
     ats_job_id: base.ats_job_id || null,
     field_meta: meta,
-    raw_extraction: { steps, raw: base.raw || null, ai_used: !!ai },
+    raw_extraction: { steps, raw: base.raw || null, ai_used: !!ai, source: base.source_type || 'manual' },
   };
   for (const f of Object.keys(JOB_FIELDS)) if (!['title', 'company_name'].includes(f)) result[f] = draft[f] ?? (JOB_FIELDS[f] === 'list' ? [] : null);
   return { draft: result, steps, warnings };
@@ -275,6 +285,56 @@ export async function fetchJobDescription(url) {
   const { base, steps } = await gather({ url });
   return { description: base.description, title: base.title || null, company_name: base.company_name || null, company_website: base.company_website || null, job_url: base.job_url || url, application_url: base.application_url || null, source_type: base.source_type, ats_job_id: base.ats_job_id || null, steps };
 }
+
+const sameTitle = (a, b) => norm(a) && norm(a) === norm(b);
+
+/**
+ * A non-Oracle career page (e.g. a DirectEmployers ".jobs" site) that links to an Oracle Candidate Experience site and
+ * publishes the requisition id: read the public Oracle requisition for the fields the page lacks (separate
+ * responsibilities/qualifications, workplace type, schedule). Accepted only when the Oracle title matches the page's title.
+ * Values already on the page are kept; disagreements are surfaced as conflicts, never silently resolved.
+ */
+async function supplementFromOracle(base, html, steps) {
+  const refs = oracleRefsFromPage(html, base.raw?.identifier);
+  if (!refs.length) return;
+  for (const ref of refs) {
+    let job;
+    try {
+      job = await fetchOracleJob(ref);
+    } catch (err) {
+      steps.push({ step: 'ats_oracle_hcm', status: 'error', note: err.message });
+      return; // network/format failure: keep the JSON-LD result
+    }
+    if (!job) continue;
+    if (!sameTitle(job.title, base.title)) {
+      steps.push({ step: 'ats_oracle_hcm', status: 'not_found', note: `Requisition ${ref.jobId} on site ${ref.siteNumber} has a different title — ignored` });
+      continue;
+    }
+    base.field_sources ||= {};
+    base.conflicts ||= [];
+    const fill = (field, hintField = field) => {
+      if (isEmpty(job[hintField])) return;
+      if (isEmpty(base[hintField])) {
+        base[hintField] = job[hintField];
+        base.field_sources[field] = 'oracle_hcm';
+      }
+    };
+    fill('responsibilities', 'responsibilities_hint');
+    fill('qualifications', 'qualifications_hint');
+    fill('workplace_type');
+    fill('department');
+    fill('location');
+    if (!isEmpty(job.employment_type)) {
+      if (isEmpty(base.employment_type)) fill('employment_type');
+      else if (job.employment_type !== base.employment_type)
+        base.conflicts.push({ field: 'employment_type', label: 'employment type', values: [{ value: humanizeEnum(base.employment_type), source: 'job page' }, { value: humanizeEnum(job.employment_type), source: 'Oracle HCM' }] });
+    }
+    base.raw = { ...(base.raw || {}), oracle: job.raw };
+    steps.push({ step: 'ats_oracle_hcm', status: 'ok', note: `Matched Oracle HCM requisition ${ref.jobId} (site ${ref.siteNumber})` });
+    return;
+  }
+}
+const humanizeEnum = (v) => String(v).replace(/_/g, ' ');
 
 /** The job URL's own domain is the company website only when it's not an ATS and its name matches the company. */
 function guessWebsite(jobUrl, companyName) {

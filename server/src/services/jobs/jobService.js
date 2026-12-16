@@ -4,9 +4,30 @@ import { applicationRepository } from '../../repositories/applicationRepository.
 import { companyService } from '../companies/companyService.js';
 import { normalizeUrl } from '../../utils/normalize.js';
 import { notFound, conflict } from '../../utils/errors.js';
-import { extractJob, fetchJobDescription } from './extractionPipeline.js';
+import { extractJob, fetchJobDescription, JOB_FIELDS } from './extractionPipeline.js';
+import { inferSeniority, inferJobCategory } from './facts.js';
+import { hasJobDescription } from '../../ai/prompts/outreach.js';
 import { resolveCompanyDomain } from '../companies/domainResolver.js';
 import { companyRepository } from '../../repositories/companyRepository.js';
+
+const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+
+/**
+ * A job saved with only company + title (no JD): classify the role from its title alone so discovery can still rank
+ * contacts, marked "inferred" with source "title". Nothing about skills or requirements is filled in.
+ */
+function withTitleClassifications(fields) {
+  if (hasJobDescription(fields)) return fields;
+  const out = { ...fields, field_meta: { ...(fields.field_meta || {}) } };
+  const infer = (f, value) => {
+    if (!isEmpty(out[f]) || isEmpty(value)) return;
+    out[f] = value;
+    out.field_meta[f] = { status: 'inferred', confidence: 0.5, source: 'title' };
+  };
+  infer('seniority_level', inferSeniority(fields.title, null));
+  infer('job_category', inferJobCategory(fields.title, []));
+  return out;
+}
 
 async function findDuplicate({ job_url, source_type, ats_job_id }, excludeId) {
   const norm = normalizeUrl(job_url);
@@ -30,7 +51,8 @@ export const jobService = {
   async create(input) {
     const dup = await findDuplicate(input);
     if (dup) throw conflict('This job is already saved', { code: 'DUPLICATE_JOB', details: { job_id: dup.id } });
-    const { company: companyInput, ...fields } = input;
+    const { company: companyInput, ...rawFields } = input;
+    const fields = withTitleClassifications(rawFields);
     const jobId = await getDb().transaction(async (trx) => {
       const { company } = await companyService.upsert(companyInput, trx);
       const id = await jobRepository.create({ ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url) }, trx);
@@ -41,6 +63,31 @@ export const jobService = {
     const job = await this.get(jobId);
     if (!job.company_domain) await resolveCompanyDomain(await companyRepository.findById(job.company_id), job, { allowSearch: false });
     return this.get(jobId);
+  },
+
+  /**
+   * Add (or replace) the job description of a saved job, e.g. one first saved with company + title only.
+   * The JD runs through the normal extraction pipeline; extracted values fill only fields that are empty or were inferred
+   * from the title — anything the user entered or reviewed is kept.
+   */
+  async addDescription(id, { description }) {
+    const job = await this.get(id);
+    const { draft, warnings } = await extractJob({ text: description, company_name: job.company_name, title: job.title });
+    const meta = { ...(job.field_meta || {}) };
+    const patch = { description: draft.description };
+    if (!job.original_description) patch.original_description = draft.original_description;
+    for (const f of Object.keys(JOB_FIELDS)) {
+      if (['title', 'company_name', 'job_url'].includes(f)) continue;
+      const replaceable = isEmpty(job[f]) || (meta[f]?.status === 'inferred' && meta[f]?.source === 'title');
+      const found = draft.field_meta?.[f] && draft.field_meta[f].status !== 'not_found' && !isEmpty(draft[f]);
+      if (replaceable && found) {
+        patch[f] = draft[f];
+        meta[f] = draft.field_meta[f];
+      } else if (!meta[f] && draft.field_meta?.[f]) meta[f] = draft.field_meta[f];
+    }
+    patch.field_meta = meta;
+    await jobRepository.update(id, patch);
+    return { job: await this.get(id), warnings };
   },
 
   list: (query) => jobRepository.list(query),

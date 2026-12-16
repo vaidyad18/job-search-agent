@@ -10,6 +10,7 @@ export default {
     const text = job.description || '';
     const candidates = [];
     const notes = [];
+    if (!text.trim()) return { candidates, notes: ['No job description saved — nothing to scan. Other sources still search by company and role; add the JD later to include it.'] };
     const source = (needle, fields) => ({ type: 'job_posting', url: job.job_url, evidence: evidenceAround(text, needle), fields });
 
     const { people, aiUsed, dropped, error } = await aiPeople(text, company.name);

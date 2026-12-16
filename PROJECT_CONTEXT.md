@@ -329,3 +329,23 @@ All 9 milestones are implemented and tested. The MVP is feature-complete.
   - `extractContactDetails` no longer reuses a global regex with `.test()`, and no longer lists an email's domain as a website.
 - Tests: `test/ollama.test.js` and `test/bugfixes.test.js`.
 - The real Ollama calls have not yet been run against a live server.
+
+## Update (2026-12-16): Oracle HCM extraction + JD-optional jobs
+- `integrations/ats/oracle.js` (registered as `oracle_hcm`):
+  - Matches `*.oraclecloud.com/hcmUI/CandidateExperience/{lang}/sites/{site}/job/{id}` (also `/apply`, `/requisitions/preview/{id}`).
+  - Reads the public `recruitingCEJobRequisitionDetails` finder through `fetchJson`, so the SSRF guard applies.
+  - Uses **External\*** fields only, never Internal\*. Company is left null because the API doesn't name the employer.
+- Pipeline bridge `supplementFromOracle`: a JSON-LD page that links to an Oracle Candidate Experience site and shows the requisition id (e.g. the DirectEmployers `.jobs` site in the Cummins regression) reads that requisition.
+  - The result is accepted only if the titles match.
+  - It fills only missing fields and records `field_meta.source = 'oracle_hcm'`.
+  - Disagreements become warnings ("Sources disagree on …") with low confidence.
+- No migration: `jobs.source_type` stays within its enum. Oracle-only jobs are stored as `html`, and the real source is kept in `raw_extraction.source` and `field_meta`.
+- JSON-LD fix: `occupationalCategory` CategoryCode objects (O*NET codes) are no longer stringified into `department: "[object Object]"`.
+- JD-optional:
+  - `POST /api/jobs` with only company and title works; seniority and category are inferred from the title (`field_meta` status `inferred`, source `title`).
+  - Failed extraction returns `422 PASTE_REQUIRED` with `details.partial`.
+  - `POST /api/jobs/:id/description` adds the JD later and fills only empty or title-inferred fields.
+  - Discovery: the `job_posting` source skips with a note; LinkedIn search adds a "Technical Recruiter" query.
+  - Outreach: `buildFacts` sets `jdAvailable`. The prompt adds `NO_JD_RULES`, and the guardrail flags requirement references ("your requirements", "perfect fit", …) when no JD is saved.
+  - Campaign prepare no longer refuses jobs without a JD.
+- Tests: `test/oracleAndNoJd.test.js`, with fixtures in `test/fixtures/oracle/` (trimmed real responses, with Internal\* fields replaced by sentinels).

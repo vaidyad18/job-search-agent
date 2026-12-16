@@ -18,6 +18,8 @@ export function buildQueries(job, company) {
   const c = `"${company.name}"`;
   const area = CATEGORY_ROLE[job.job_category] || [];
   const roles = [...ROLE_QUERIES.slice(0, 3), ...area.slice(0, 1), ...ROLE_QUERIES.slice(3, 5), ...area.slice(1), ...ROLE_QUERIES.slice(5)];
+  // Without a JD there is no team/stack to narrow on, so a technical recruiter is an early, useful contact.
+  if (!String(job.description || '').trim()) roles.splice(3, 0, 'Technical Recruiter');
   const qs = [...new Set(roles)].map((r) => `site:linkedin.com/in "${r}" ${c}`);
   const team = String(job.department || '').split(/[,/&]/)[0].trim();
   if (team && team.length < 30) qs.splice(2, 0, `site:linkedin.com/in "Engineering Manager" ${c} "${team}"`);

@@ -1,0 +1,46 @@
+{
+  "_fixture_note": "Trimmed copy of the public Oracle Recruiting Cloud response GET /hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=\"2443207\",siteNumber=CX_1 (fetched 2026-12-16). Internal* fields are replaced with sentinels so tests can prove they are never used.",
+  "items": [
+    {
+      "Id": "2443207",
+      "Title": "Software Engineer",
+      "Category": "Systems/Information Technology",
+      "RequisitionType": "Exempt",
+      "ExternalPostedStartDate": "2026-12-15T19:31:27+00:00",
+      "ExternalPostedEndDate": "2027-02-14T18:30:00+00:00",
+      "JobSchedule": "Full time",
+      "JobShift": "On-site with Flexibility",
+      "ExternalContactName": null,
+      "ExternalContactEmail": null,
+      "ExternalDescriptionStr": "\r\n\r\n <p><strong>Job Summary:</strong></p> Build high-quality, innovative and fully performing software in compliance with coding standards and technical design. Design, modify, develop, write and implement software programming applications. Support and/or install software applications. Participate in the testing process through test review and analysis, test witnessing and certification of software. <p>&nbsp;</p>  <p><strong>Key Responsibilities:</strong></p>Develop software solutions by studying information needs; conferring with users; studying systems flow, data usage and work processes; investigating problem areas; following the software development lifecycle; Document and demonstrate solutions; Develops flow charts, layouts and documentation\r\nDetermine feasibility by evaluating analysis, problem definition, requirements, solution development and proposed solutions; Understand business needs and know how to create the tools to manage them\r\nPrepare and install solutions by determining and designing system specifications, standards and programming\r\nParticipate in educational opportunities; read professional publications; maintain personal networks; participate in professional organizations",
+      "CorporateDescriptionStr": "Cummins is an equal opportunity employer. Our policy is to provide equal employment opportunities to all qualified persons without regard to race, sex, color, disability, national origin, age, religion, union affiliation, sexual orientation, veteran status, citizenship, gender identity, or other status protected by law.",
+      "OrganizationDescriptionStr": "",
+      "ShortDescriptionStr": "Build high-quality, innovative and fully performing software in compliance with coding standards and technical design.",
+      "ContentLocale": "en",
+      "PrimaryLocation": "Pune, Maharashtra, India",
+      "PrimaryLocationCountry": "IN",
+      "ExternalQualificationsStr": "\r\nCompetencies: Security & Compliance Principles - Applies standards, tools, and best practices to embed security, privacy, and compliance into the design/build/test/operate lifecycle for products, services, apps, systems, software, and configurations.\r\nProgramming Principles - Applies programming languages, frameworks, and patterns to design, write, configure, test, and maintain software/solutions/systems that are efficient, secure, scalable, and reliable.\r\nModern Development Practices - Applies modern engineering practices and tools such as Agile/DevSecOps, CI/CD, automated testing, and infrastructure as code.\r\nEducation, Licenses, Certifications: College, university, or equivalent degree in Computer Science, Engineering, or related subject, or relevant equivalent experience required.\r\nExperience: Experience working as a software engineer such as in a temporary student employment, intern, co-op, or other extracurricular team activities is preferred and includes working in an Agile environment.",
+      "ExternalResponsibilitiesStr": "\r\nCompetencies: Security & Compliance Principles - Applies standards, tools, and best practices to embed security, privacy, and compliance into the design/build/test/operate lifecycle for products, services, apps, systems, software, and configurations.\r\nProgramming Principles - Applies programming languages, frameworks, and patterns to design, write, configure, test, and maintain software/solutions/systems that are efficient, secure, scalable, and reliable.\r\nModern Development Practices - Applies modern engineering practices and tools such as Agile/DevSecOps, CI/CD, automated testing, and infrastructure as code.\r\nEducation, Licenses, Certifications: College, university, or equivalent degree in Computer Science, Engineering, or related subject, or relevant equivalent experience required.\r\nExperience: Experience working as a software engineer such as in a temporary student employment, intern, co-op, or other extracurricular team activities is preferred and includes working in an Agile environment.",
+      "InternalQualificationsStr": "<p>INTERNAL_ONLY_SENTINEL_QUALIFICATIONS 10+ years Kubernetes</p>",
+      "InternalResponsibilitiesStr": "<p>INTERNAL_ONLY_SENTINEL_RESPONSIBILITIES</p>",
+      "WorkplaceTypeCode": "ORA_ON_SITE",
+      "WorkplaceType": "On-site with Flexibility",
+      "HiringManager": null,
+      "Organization": null,
+      "LegalEmployer": null,
+      "BusinessUnit": null,
+      "Department": null,
+      "JobFunction": "Exempt - Specialist (CC01)",
+      "secondaryLocations": [],
+      "workLocation": [
+        { "LocationName": "India, Pune, IOC Tower A", "TownOrCity": "Pune", "Country": "IN", "Region2": "Maharashtra" }
+      ],
+      "otherWorkLocations": [],
+      "skills": []
+    }
+  ],
+  "count": 1,
+  "hasMore": false,
+  "limit": 499,
+  "offset": 0
+}
