@@ -1,3 +1,4 @@
+import { aiInputLimit } from '../index.js';
 import { z } from 'zod';
 
 export const RESUME_PROMPT_VERSION = 'resume-extract-v1';
@@ -53,6 +54,6 @@ export function buildResumePrompt(resumeText) {
 
 RESUME TEXT:
 """
-${resumeText.slice(0, 30000)}
+${resumeText.slice(0, aiInputLimit(30000))}
 """`;
 }

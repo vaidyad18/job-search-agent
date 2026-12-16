@@ -192,7 +192,7 @@ export async function extractJob({ url, text, company_name, title }) {
     }
   } else {
     steps.push({ step: 'ai_structuring', status: 'skipped', note: 'AI provider not configured' });
-    warnings.push('AI is not configured — fields were filled from structured data and text rules. Set GEMINI_API_KEY for fuller extraction.');
+    warnings.push('AI is not configured — fields were filled from structured data and text rules. Configure an AI provider (Ollama is the default) for fuller extraction.');
   }
 
   let rejected = 0;

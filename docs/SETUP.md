@@ -146,3 +146,43 @@ Open a job and click **Outreach campaign**:
    - Scheduled from the last outreach date (Settings: follow-up interval, max follow-ups per thread), one at a time.
    - Shown as *Follow-up due* and drafted/sent from the Follow-ups page.
    - **Replied**, **Not interested** or **Close** stops every channel for that contact.
+
+## Local AI with Ollama (default AI provider)
+
+The app uses a local model through [Ollama](https://ollama.com) by default (`AI_PROVIDER=ollama`). Nothing is sent to a cloud AI, so the "Allow sending profile and resume data to a cloud AI provider" setting is **not needed** for local use.
+
+1. Install Ollama for Windows from https://ollama.com/download and start it (the tray app runs the server on `http://127.0.0.1:11434`; or run `ollama serve`).
+2. Pull the models:
+   ```
+   ollama pull qwen2.5:3b
+   ollama pull nomic-embed-text
+   ```
+3. In `.env`: `AI_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5:3b` (see `.env.example` for all `OLLAMA_*` options). Restart the server.
+4. Open **Settings → AI provider**. It should say **Ready**.
+
+**Hardware notes (8 GB RAM, 4 GB VRAM).**
+- Use a 3–4B instruct model at the default Q4 quantization: `qwen2.5:3b` (default), `qwen3:4b` (set `OLLAMA_THINK=false`), `llama3.2:3b`, `phi4-mini` or `gemma3:4b`. 7–8B models don't fit in 4 GB VRAM and run slowly from system RAM.
+- The context window is 4096 tokens by default. It grows to `OLLAMA_MAX_CTX` (8192) only for long resumes or job descriptions, and Ollama reloads the model when it changes. Source text is trimmed to fit.
+- Recommended Ollama server settings (Windows: System → Environment Variables, then restart Ollama): `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`.
+- Close heavy browser tabs while generating. Using `npm start` (built client) instead of `npm run dev` saves memory.
+
+**Model compatibility.**
+- Structured output sends a JSON Schema in Ollama's `format` field. This needs Ollama ≥ 0.5. If a server or model can't use the schema, the app retries once with plain JSON mode. Every answer is still validated, and invalid answers are retried once.
+- Reasoning models (qwen3, deepseek-r1) think before answering, which is slow on this hardware. Set `OLLAMA_THINK=false`, but only for models that support thinking (others may reject the flag).
+- Small models write weaker prose and may miss fields. The fact-check guardrail and the review steps stay on for every provider.
+
+**Switching providers.**
+- Ollama (local): `AI_PROVIDER=ollama`.
+- Gemini (cloud): `AI_PROVIDER=gemini` + `GEMINI_API_KEY`. Turn on the cloud-consent setting for resume extraction and message generation.
+- Fallback: `AI_PROVIDER=ollama` + `AI_FALLBACK=gemini` + `GEMINI_API_KEY`. Gemini is used only when Ollama is unreachable, times out or lacks the model, **and** the cloud-consent setting is on. Without consent, the request fails with a message that says so.
+- `mock` is for automated tests only.
+
+**Troubleshooting.**
+
+| Symptom | Fix |
+|---|---|
+| "Can't reach Ollama … connection refused" | Start Ollama (tray app or `ollama serve`). Check `OLLAMA_BASE_URL` |
+| "Model … is not installed" | `ollama pull <OLLAMA_MODEL>` |
+| "Ollama did not answer within … s" | First load is slow. Try a smaller model, raise `OLLAMA_TIMEOUT_MS`, close other apps |
+| "answer was cut off" | Raise `OLLAMA_NUM_PREDICT` (and `OLLAMA_MAX_CTX`), or shorten the input |
+| Messages flagged a lot by the fact-check | Normal for small models. Edit the draft or regenerate |

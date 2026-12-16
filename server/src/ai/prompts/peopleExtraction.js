@@ -1,3 +1,4 @@
+import { aiInputLimit } from '../index.js';
 import { z } from 'zod';
 
 export const peopleOutput = z.object({
@@ -14,5 +15,5 @@ export const PEOPLE_SYSTEM = `You list people who are explicitly named on a comp
 - Return {"people": []} if nobody is named.`;
 
 export function buildPeoplePrompt({ text, company }) {
-  return `Company: ${company}\nReturn JSON {"people":[{"full_name","designation","department"}]}.\n\nTEXT:\n"""\n${text.slice(0, 20000)}\n"""`;
+  return `Company: ${company}\nReturn JSON {"people":[{"full_name","designation","department"}]}.\n\nTEXT:\n"""\n${text.slice(0, aiInputLimit(20000))}\n"""`;
 }

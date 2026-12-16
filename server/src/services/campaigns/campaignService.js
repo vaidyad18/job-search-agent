@@ -10,6 +10,7 @@ import { followupService } from '../followups/followupService.js';
 import { sendService } from '../gmail/sendService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { profileService } from '../profile/profileService.js';
+import { aiConsentSatisfied } from '../../ai/index.js';
 import { TERMINAL, ACTIONS, AWAITING_REPLY, canTransition } from './stateMachine.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
@@ -143,7 +144,7 @@ export const campaignService = {
     if (!job) throw notFound('Job');
     if (!job.description?.trim()) throw badRequest('This job has no description to personalise messages with');
     const settings = await settingsService.get();
-    if (!settings.ai_data_consent) throw new AppError(412, 'Enable "Allow sending profile data to the AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
+    if (!aiConsentSatisfied(settings)) throw new AppError(412, 'Enable "Allow sending profile and resume data to a cloud AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
     const profile = await profileService.getFull();
     if (!profile.basics.full_name && !profile.experiences.length && !profile.projects.length) throw badRequest('Your profile is empty — add your experience first. Messages are written only from your profile.', { code: 'PROFILE_EMPTY' });
 

@@ -307,3 +307,25 @@ All 9 milestones are implemented and tested. The MVP is feature-complete.
 - The real Gemini call has not been tested in CI because there is no key. The first real run should verify the model name and quota (`GEMINI_MODEL`).
 - Scanned (image-only) PDFs yield no text. The UI warns about this and you fill the profile in manually.
 - Pushing to GitHub was blocked (403, Claude GitHub App has no access to the repo). Commits are local until access is fixed.
+
+## Update (2026-12-16): Milestone 1 — local Ollama provider
+- `ai/providers/ollama.js`:
+  - `/api/chat` via native fetch, with a JSON Schema in `format` (retries with `"json"` if the schema is rejected).
+  - `num_ctx` is 4096 by default and is raised up to `OLLAMA_MAX_CTX` for long prompts.
+  - Extraction (json and temperature ≤ 0.2) runs at temperature 0 with a fixed seed.
+  - Error codes: `AI_UNAVAILABLE` (connection refused, 5xx, non-JSON body), `AI_TIMEOUT`, `AI_MODEL_NOT_FOUND`, `AI_REQUEST_REJECTED`, `AI_OUTPUT_TRUNCATED`, `AI_EMPTY_RESPONSE`.
+  - `health()` reads `/api/tags`.
+  - `local` is true only for loopback URLs.
+- Gateway (`ai/index.js`):
+  - Providers are `ollama` (default), `gemini` and `mock`.
+  - zod schemas are converted to JSON Schema with `z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })` and passed as an optional `jsonSchema`; Gemini ignores it.
+  - The optional `AI_FALLBACK=gemini` is used only on availability errors **and** when `ai_data_consent` is on.
+  - Each provider call is logged in `ai_requests`.
+  - New exports: `aiConsentSatisfied(settings)`, which replaces direct `ai_data_consent` checks in the services (local provider → no consent needed; mock counts as cloud); `aiInputLimit(n)`, used by prompt builders to trim source text; `aiHealth()`; and `__setAiProvidersForTest`.
+- `GET /api/system/ai/health` and the Settings "AI provider" card (`components/shared/AiProviderCard.jsx`). The consent toggle is relabelled as cloud-only.
+- Env: `AI_PROVIDER` (default `ollama`), `AI_FALLBACK`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_MAX_CTX`, `OLLAMA_NUM_PREDICT`, `OLLAMA_KEEP_ALIVE`, `OLLAMA_TIMEOUT_MS`, `OLLAMA_THINK`. Blank values for these keys mean "use the default".
+- Bug fixes:
+  - `search.query` now forwards `raw` (Tavily `include_raw_content`). Test hook: `__setSearchProvider`.
+  - `extractContactDetails` no longer reuses a global regex with `.test()`, and no longer lists an email's domain as a website.
+- Tests: `test/ollama.test.js` and `test/bugfixes.test.js`.
+- The real Ollama calls have not yet been run against a live server.

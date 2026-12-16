@@ -13,6 +13,8 @@ for (const p of [path.join(REPO_ROOT, '.env'), path.join(SERVER_ROOT, '.env')]) 
 }
 
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
+// An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
+const BLANK_MEANS_DEFAULT = ['AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS'];
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -27,7 +29,22 @@ const schema = z.object({
     .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 bytes)')
     .optional()
     .or(z.literal('').transform(() => undefined)),
-  AI_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
+  AI_PROVIDER: z.enum(['ollama', 'gemini', 'mock']).default('ollama'),
+  // Optional cloud fallback, used only if the primary is unavailable AND the user enabled ai_data_consent.
+  AI_FALLBACK: z.enum(['none', 'gemini']).default('none'),
+  OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
+  OLLAMA_MODEL: z.string().trim().min(1).default('qwen2.5:3b'),
+  OLLAMA_EMBED_MODEL: z.string().trim().min(1).default('nomic-embed-text'),
+  OLLAMA_NUM_CTX: z.coerce.number().int().min(1024).max(131072).default(4096),
+  OLLAMA_MAX_CTX: z.coerce.number().int().min(1024).max(131072).default(8192),
+  OLLAMA_NUM_PREDICT: z.coerce.number().int().min(128).max(32768).default(2048),
+  OLLAMA_KEEP_ALIVE: z.string().trim().default('5m'),
+  OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(5000).max(1_800_000).default(180_000),
+  // Reasoning models only: "false" turns thinking off (faster, shorter). Leave empty for the model default.
+  OLLAMA_THINK: z
+    .enum(['true', 'false', ''])
+    .optional()
+    .transform((v) => (v === 'true' ? true : v === 'false' ? false : undefined)),
   GEMINI_API_KEY: optional,
   GEMINI_MODEL: z.string().default('gemini-flash-latest'),
   GITHUB_TOKEN: optional,
@@ -48,7 +65,10 @@ const schema = z.object({
   GOOGLE_REDIRECT_URI: z.string().url().default('http://localhost:4000/api/gmail/oauth/callback'),
 });
 
-const parsed = schema.safeParse(process.env);
+const parsed = schema
+  .refine((e) => e.OLLAMA_MAX_CTX >= e.OLLAMA_NUM_CTX, { path: ['OLLAMA_MAX_CTX'], message: 'must be >= OLLAMA_NUM_CTX' })
+  .refine((e) => e.OLLAMA_NUM_PREDICT < e.OLLAMA_MAX_CTX, { path: ['OLLAMA_NUM_PREDICT'], message: 'must be smaller than OLLAMA_MAX_CTX' })
+  .safeParse(Object.fromEntries(Object.entries(process.env).filter(([k, v]) => !(BLANK_MEANS_DEFAULT.includes(k) && String(v).trim() === ''))));
 if (!parsed.success) {
   const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
   console.error(`Invalid environment configuration:\n${issues}`);
@@ -69,7 +89,12 @@ export const env = Object.freeze({
 /** Which optional integrations are configured (never exposes secret values). */
 export function integrationStatus() {
   return {
-    ai: { provider: env.AI_PROVIDER, configured: env.AI_PROVIDER === 'mock' || !!env.GEMINI_API_KEY, model: env.GEMINI_MODEL },
+    ai: {
+      provider: env.AI_PROVIDER,
+      configured: env.AI_PROVIDER === 'gemini' ? !!env.GEMINI_API_KEY : true,
+      model: { ollama: env.OLLAMA_MODEL, gemini: env.GEMINI_MODEL, mock: 'mock' }[env.AI_PROVIDER],
+      fallback: env.AI_FALLBACK,
+    },
     github: { tokenConfigured: !!env.GITHUB_TOKEN },
     search: { provider: env.SEARCH_PROVIDER, configured: searchConfigured() },
     hunter: { configured: !!env.HUNTER_API_KEY },

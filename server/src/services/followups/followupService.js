@@ -7,7 +7,7 @@ import { contactRepository } from '../../repositories/contactRepository.js';
 import { profileService } from '../profile/profileService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { sendTrackedEmail } from '../gmail/sendService.js';
-import { generateStructured } from '../../ai/index.js';
+import { generateStructured, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, buildFacts, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims } from '../outreach/guardrail.js';
 import { parseJsonFields } from '../../repositories/helpers.js';
@@ -74,7 +74,7 @@ export const followupService = {
   async generate(id, { tone, instructions } = {}) {
     const f = await this.assertOpen(id);
     const settings = await settingsService.get();
-    if (!settings.ai_data_consent) throw new AppError(412, 'Enable "Allow sending profile data to the AI provider" in Settings first.', { code: 'AI_CONSENT_REQUIRED' });
+    if (!aiConsentSatisfied(settings)) throw new AppError(412, 'Enable "Allow sending profile and resume data to a cloud AI provider" in Settings first.', { code: 'AI_CONSENT_REQUIRED' });
     const o = await outreachRepository.findById(f.outreach_id);
     const ctx = await context(f);
     const days = Math.max(1, Math.round((Date.now() - new Date(String(o.sent_at).replace(' ', 'T') + 'Z')) / 86_400_000));

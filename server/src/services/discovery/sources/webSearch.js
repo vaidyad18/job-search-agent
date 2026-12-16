@@ -17,7 +17,7 @@ export default {
   needsSearch: true,
   async discover({ company }) {
     if (!search.configured()) return { candidates: [], notes: ['No search provider configured'] };
-    if (!getAiProvider().configured) return { candidates: [], notes: ['Needs the AI provider to read names from pages — set GEMINI_API_KEY'] };
+    if (!getAiProvider().configured) return { candidates: [], notes: ['Needs the AI provider to read names from pages — configure an AI provider (Ollama or Gemini) in .env'] };
     const c = `"${company.name}"`;
     const queries = [`${c} engineering manager speaker conference`, `${c} "software engineer" talk OR podcast OR paper -site:linkedin.com`];
     const { results, errors } = await search.many(queries, { num: 6 });

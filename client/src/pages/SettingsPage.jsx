@@ -6,6 +6,7 @@ import { useAsync } from '../hooks/useAsync.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { systemApi } from '../api/system.js';
 import GmailCard from '../components/shared/GmailCard.jsx';
+import AiProviderCard from '../components/shared/AiProviderCard.jsx';
 
 function StatusRow({ label, ok, detail }) {
   return (
@@ -101,10 +102,11 @@ function PreferencesForm({ initial, onSaved }) {
             onChange={(e) => setForm((f) => ({ ...f, ai_data_consent: e.target.checked }))}
           />
           <span>
-            <span className="font-medium">Allow sending profile and resume data to the AI provider</span>
+            <span className="font-medium">Allow sending profile and resume data to a cloud AI provider</span>
             <span className="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">
-              Resume extraction and message generation send your profile text (and contacts' public professional details) to the configured AI provider.
-              On Google AI Studio's <strong>free tier</strong>, Google may use prompts and responses to improve its products and human reviewers may read
+              Not needed when the AI runs locally with Ollama: your data stays on this computer. It applies when the provider (or the optional fallback) is
+              a cloud service such as Gemini: resume extraction and message generation then send your profile text (and contacts' public professional
+              details) to it. On Google AI Studio's <strong>free tier</strong>, Google may use prompts and responses to improve its products and human reviewers may read
               them; the paid tier excludes this. Emails and phone numbers are stripped from resume text before it is sent. Leave this off to enter your
               profile manually.
             </span>
@@ -131,6 +133,7 @@ export default function SettingsPage() {
           <CardHeader title="Preferences" />
           <AsyncBoundary state={settings}>{(s) => <PreferencesForm initial={s} onSaved={settings.setData} />}</AsyncBoundary>
         </Card>
+        <AiProviderCard />
         <GmailCard />
         <Card>
           <CardHeader title="Integrations" description="Configured through the .env file. Secret values are never shown here." />

@@ -7,7 +7,7 @@ import { profileRepository, resumeRepository } from '../../repositories/profileR
 import { PROFILE_SECTIONS, SECTION_NAMES, profileImportSchema, basicsSchema } from '../../schemas/profile.js';
 import { notFound, badRequest, AppError } from '../../utils/errors.js';
 import { detectResumeType, extractResumeText, extractContactDetails, redactPersonalDetails, RESUME_TYPES } from './resumeParser.js';
-import { generateStructured } from '../../ai/index.js';
+import { generateStructured, aiConsentSatisfied } from '../../ai/index.js';
 import { resumeExtractionOutput, RESUME_SYSTEM, buildResumePrompt } from '../../ai/prompts/resumeExtraction.js';
 import { settingsService } from '../settings/settingsService.js';
 
@@ -98,8 +98,8 @@ export const profileService = {
    */
   async extractFromResume(id) {
     const settings = await settingsService.get();
-    if (!settings.ai_data_consent) {
-      throw new AppError(412, 'Enable "Allow sending profile data to the AI provider" in Settings first.', { code: 'AI_CONSENT_REQUIRED' });
+    if (!aiConsentSatisfied(settings)) {
+      throw new AppError(412, 'Enable "Allow sending profile and resume data to a cloud AI provider" in Settings first.', { code: 'AI_CONSENT_REQUIRED' });
     }
     const r = await resumeRepository.get(id);
     if (!r) throw notFound('Resume');

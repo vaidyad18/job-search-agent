@@ -38,21 +38,26 @@ const PROVIDERS = {
 
 let lastCall = 0;
 let configuredOverride = null;
+let providerOverride = null;
 /** Test hook: force the configured state. */
 export const __setSearchConfigured = (v) => (configuredOverride = v);
+/** Test hook: force the provider name (null = use SEARCH_PROVIDER). */
+export const __setSearchProvider = (name) => (providerOverride = name);
 const isConfigured = () => configuredOverride ?? searchConfigured();
+const providerName = () => providerOverride ?? env.SEARCH_PROVIDER;
 const MIN_INTERVAL_MS = env.isTest ? 0 : 400; // gentle client-side rate limit between queries
 
 export const search = {
-  provider: () => env.SEARCH_PROVIDER,
+  provider: () => providerName(),
   configured: () => isConfigured(),
 
-  async query(q, { num = 10 } = {}) {
+  /** Options: num (max results), raw (ask for full page text where the provider supports it — Tavily). */
+  async query(q, { num = 10, raw = false } = {}) {
     if (!isConfigured()) throw new AppError(400, 'No search provider configured. Set SEARCH_PROVIDER and its API key in .env (see docs/SETUP.md).', { code: 'SEARCH_NOT_CONFIGURED' });
     const wait = lastCall + MIN_INTERVAL_MS - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastCall = Date.now();
-    const results = await PROVIDERS[env.SEARCH_PROVIDER](q, { num });
+    const results = await PROVIDERS[providerName()](q, { num, raw });
     return results.filter((r) => r?.url && r?.title).map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.snippet || ''), content: r.content || null }));
   },
 

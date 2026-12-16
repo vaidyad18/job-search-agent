@@ -1,3 +1,4 @@
+import { aiInputLimit } from '../index.js';
 import { z } from 'zod';
 
 export const OUTREACH_PROMPT_VERSION = 'outreach-v1';
@@ -61,7 +62,7 @@ export function buildFacts({ profile, job, contact }) {
   if (job.nice_to_have_skills.length) J.push(`Nice-to-have skills: ${job.nice_to_have_skills.join(', ')}`);
   if (job.experience_text) J.push(`Experience asked: ${job.experience_text}`);
   if (job.job_url) J.push(`Job posting URL: ${job.job_url}`);
-  if (job.description) J.push(`Description excerpt: ${job.description.slice(0, 2500)}`);
+  if (job.description) J.push(`Description excerpt: ${job.description.slice(0, aiInputLimit(2500))}`);
 
   const C = [`Name: ${contact.full_name}`, `Works at: ${job.company_name}`];
   if (contact.designation) C.push(`Title: ${contact.designation}`);
