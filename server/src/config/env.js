@@ -2,7 +2,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { accessRequired, parseAccessConfig, parseAllowedHosts, parseProxySecret } from './deployment.js';
+import { accessRequired, parseAccessConfig, parseAllowedHosts, parseProxySecret, parseSessionSecret } from './deployment.js';
+import { parsePasswordHash } from '../auth/password.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_ROOT = path.resolve(here, '../..');
@@ -15,7 +16,7 @@ for (const p of [path.join(REPO_ROOT, '.env'), path.join(SERVER_ROOT, '.env')]) 
 
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
 // An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
-const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING'];
+const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING', 'APP_PASSWORD_HASH', 'SESSION_SECRET', 'SESSION_TTL_HOURS'];
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -77,6 +78,10 @@ const schema = z.object({
   CF_ACCESS_AUD: optional,
   // Quick Tunnel: secret shared with the Pages Function (never sent to browsers). See docs/DEPLOYMENT.md.
   PROXY_SHARED_SECRET: optional,
+  // Single-user sign-in (see docs/DEPLOYMENT.md). Generate with npm run auth:hash-password / auth:secret -w server.
+  APP_PASSWORD_HASH: optional,
+  SESSION_SECRET: optional,
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   // Real email sending through Gmail. Default: enabled locally, DISABLED in production until set to "enabled".
   EMAIL_SENDING: z.enum(['enabled', 'disabled']).optional(),
 });
@@ -91,28 +96,36 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-// Deployment mode. Fail closed: production, or any non-local host, requires Cloudflare Access settings.
+// Deployment mode. Fail closed: production, or any non-local host, requires BOTH the password sign-in and a proxy
+// credential (PROXY_SHARED_SECRET for the Quick Tunnel, and/or Cloudflare Access for a named tunnel).
 let ALLOWED_HOST_LIST;
 let ACCESS;
 let PROXY_SECRET;
+let AUTH = null;
 try {
   ALLOWED_HOST_LIST = parseAllowedHosts(parsed.data.ALLOWED_HOSTS);
   ACCESS = parseAccessConfig({ teamDomain: parsed.data.CF_ACCESS_TEAM_DOMAIN, aud: parsed.data.CF_ACCESS_AUD });
   PROXY_SECRET = parseProxySecret(parsed.data.PROXY_SHARED_SECRET);
-  if (accessRequired({ production: parsed.data.NODE_ENV === 'production', allowedHosts: ALLOWED_HOST_LIST }) && !ACCESS && !PROXY_SECRET) {
-    throw new Error(
-      parsed.data.NODE_ENV === 'production'
-        ? 'NODE_ENV=production requires authentication: set PROXY_SHARED_SECRET (Quick Tunnel) and/or CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD (named tunnel). The server will not start without it'
-        : 'ALLOWED_HOSTS exposes the API beyond localhost, which requires authentication: set PROXY_SHARED_SECRET and/or CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD'
-    );
+  const passwordHash = parsePasswordHash(parsed.data.APP_PASSWORD_HASH);
+  const sessionSecret = parseSessionSecret(parsed.data.SESSION_SECRET, PROXY_SECRET);
+  if (!!passwordHash !== !!sessionSecret) throw new Error('APP_PASSWORD_HASH and SESSION_SECRET must be set together');
+  if (passwordHash) AUTH = Object.freeze({ passwordHash, sessionSecret, ttlMs: parsed.data.SESSION_TTL_HOURS * 3_600_000 });
+  const production = parsed.data.NODE_ENV === 'production';
+  if (accessRequired({ production, allowedHosts: ALLOWED_HOST_LIST })) {
+    const why = production ? 'NODE_ENV=production' : 'ALLOWED_HOSTS (the API is reachable beyond localhost)';
+    if (!AUTH) throw new Error(`${why} requires sign-in: set APP_PASSWORD_HASH and SESSION_SECRET. The server will not start without them`);
+    if (!ACCESS && !PROXY_SECRET) throw new Error(`${why} requires a proxy credential: set PROXY_SHARED_SECRET (Quick Tunnel) and/or CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD (named tunnel). The server will not start without it`);
   }
 } catch (err) {
   console.error(`Invalid environment configuration:\n  - ${err.message}`);
   process.exit(1);
 }
 
+// The raw values are dropped from `env`: only the parsed forms below are kept.
+const { APP_PASSWORD_HASH: _hash, SESSION_SECRET: _sessionSecret, ...publicData } = parsed.data;
 export const env = Object.freeze({
-  ...parsed.data,
+  ...publicData,
+  AUTH,
   ALLOWED_HOST_LIST: Object.freeze(ALLOWED_HOST_LIST),
   ACCESS,
   PROXY_SECRET,

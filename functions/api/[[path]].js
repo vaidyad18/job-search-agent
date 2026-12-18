@@ -1,32 +1,35 @@
 /**
- * Cloudflare Pages Function: same-origin proxy for /api/* to the backend behind Cloudflare Tunnel.
+ * Cloudflare Pages Function: same-origin proxy for /api/* to the backend behind a Cloudflare Tunnel.
  *
- * Browser ──(Access: your login)──► Pages /api/* ──(this function + proxy credential)──► tunnel URL ──► cloudflared ──► Express
+ * Browser ──► Pages (login screen) ──/api/*──► this function ──(X-Proxy-Auth)──► tunnel URL ──► cloudflared ──► Express
+ *
+ * Who may use the app is decided by the backend: a password sign-in with an HttpOnly session cookie (see
+ * server/src/middleware/sessionAuth.js). This function makes sure that only this site can talk to the backend, and that
+ * nothing the browser sends can impersonate it.
  *
  * Configuration comes ONLY from Pages environment variables / secrets — never from the request:
  *   API_ORIGIN               https://<random>.trycloudflare.com (Quick Tunnel) or https://api.example.com (named tunnel)
- *   CF_ACCESS_TEAM_DOMAIN    myteam.cloudflareaccess.com
- *   CF_ACCESS_AUD            AUD tag of the Access application that protects THIS site (64 hex; comma-separate several)
  * and at least one upstream credential:
- *   PROXY_SHARED_SECRET      (secret) Quick Tunnel: sent as X-Proxy-Auth; the same value is in the laptop's .env
- *   CF_ACCESS_CLIENT_ID +    (secrets) named tunnel behind Access: a service token for the API's Access application
+ *   PROXY_SHARED_SECRET      (secret) sent as X-Proxy-Auth; the same value is in the laptop's .env
+ *   CF_ACCESS_CLIENT_ID +    (secrets) optional, future named tunnel behind Access: a service token
  *   CF_ACCESS_CLIENT_SECRET
- * Missing or malformed configuration fails closed (503); nothing is forwarded. The credentials are only ever sent
- * upstream — never to the browser.
+ * Optional extra visitor check, only if you later use Cloudflare Access (not needed for the free setup):
+ *   CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD — then a valid Access login token is required as well.
+ * Missing or malformed configuration fails closed (503); nothing is forwarded. Credentials are only ever sent upstream.
  *
- * 1. The visitor must carry a valid Access login token for this site (Cf-Access-Jwt-Assertion header, or the
- *    CF_Authorization cookie): RS256 signature with a key from https://<team>/cdn-cgi/access/certs only, issuer, audience,
- *    exp (required), nbf and iat. This holds even on a hostname someone forgot to put behind Access (e.g. *.pages.dev).
- * 2. Request headers are forwarded from an allowlist only: cookies, any client-sent Cf-Access-* credentials or JWT,
- *    Host and X-Forwarded-* never reach the API. The service-token credentials are added after that filtering.
- * 3. Responses: redirects are passed through unfollowed (Gmail OAuth relies on the backend's Location); a Location on the
- *    API origin is rewritten to this site; a redirect to Access login, or an HTML 401/403 from Access, means the service
- *    token was rejected → 502. Set-Cookie from upstream is dropped (the API sets none; cookies Access may set for the API
- *    hostname must not reach the browser).
+ * Requests: /api paths only; the target origin is fixed; bodies are capped. Headers are forwarded from an allowlist; the
+ * Cookie header is rebuilt with the app's session cookie ONLY (no other cookie, no Authorization, no client-sent
+ * X-Proxy-Auth / Cf-Access-* / X-Forwarded-*). State-changing requests must come from this site (Origin check).
+ * Responses: redirects are passed through unfollowed (Gmail OAuth); a Location on the API origin is rewritten to this
+ * site; Set-Cookie is passed through ONLY for the session cookie and only without a Domain attribute.
  */
 
-const FORWARD_REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'x-requested-with', 'user-agent', 'if-none-match', 'if-modified-since', 'range'];
-const DROP_RESPONSE_HEADERS = ['x-proxy-auth', 'cf-access-client-id', 'cf-access-client-secret', 'set-cookie', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length'];
+const FORWARD_REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'x-requested-with', 'x-csrf-token', 'origin', 'user-agent', 'if-none-match', 'if-modified-since', 'range'];
+export const SESSION_COOKIE = '__Host-jsa_session';
+const SESSION_VALUE_RE = /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/;
+const IP_RE = /^[0-9A-Fa-f:.]{2,45}$/;
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const DROP_RESPONSE_HEADERS = ['x-proxy-auth', 'x-proxy-client-ip', 'cf-access-client-id', 'cf-access-client-secret', 'set-cookie', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length'];
 const MAX_BODY_BYTES = 6 * 1024 * 1024; // resume upload limit is 5 MB, JSON 1 MB
 const TEAM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 const AUD_RE = /^[0-9a-f]{64}$/;
@@ -53,7 +56,10 @@ export function readConfig(env) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  if (!origin || !TEAM_DOMAIN_RE.test(teamDomain) || !audiences.length || !audiences.every((a) => AUD_RE.test(a))) return null;
+  if (!origin) return null;
+  // Optional Access visitor check: both or neither, and well-formed.
+  if (!!teamDomain !== !!audiences.length) return null;
+  if (teamDomain && (!TEAM_DOMAIN_RE.test(teamDomain) || !audiences.every((a) => AUD_RE.test(a)))) return null;
   // Upstream credentials: the shared secret and/or a complete service token; at least one, nothing half-set or weak.
   if (!!clientId !== !!clientSecret) return null;
   if (proxySecret && (!SECRET_RE.test(proxySecret) || new Set(proxySecret).size < 12)) return null;
@@ -65,7 +71,7 @@ export function readConfig(env) {
     return null;
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return null;
-  return { apiOrigin: u.origin, clientId: clientId || null, clientSecret: clientSecret || null, proxySecret: proxySecret || null, teamDomain, audiences };
+  return { apiOrigin: u.origin, clientId: clientId || null, clientSecret: clientSecret || null, proxySecret: proxySecret || null, access: teamDomain ? { teamDomain, audiences } : null };
 }
 
 // ---- Access login token verification (WebCrypto) ----
@@ -125,15 +131,15 @@ const cookie = (header, name) => {
 };
 
 /** Returns the verified claims, or null. */
-export async function verifyVisitor(request, config, deps) {
+export async function verifyVisitor(request, access, deps) {
   const token = request.headers.get('cf-access-jwt-assertion') || cookie(request.headers.get('cookie'), 'CF_Authorization');
   if (!token || token.length > 8192) return null;
   const parts = token.split('.');
   if (parts.length !== 3 || !parts.every((p) => B64URL_RE.test(p))) return null;
   const header = b64json(parts[0]);
   if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) return null;
-  let key = (await loadKeys(config.teamDomain, false, deps)).get(header.kid);
-  if (!key) key = (await loadKeys(config.teamDomain, true, deps)).get(header.kid);
+  let key = (await loadKeys(access.teamDomain, false, deps)).get(header.kid);
+  if (!key) key = (await loadKeys(access.teamDomain, true, deps)).get(header.kid);
   if (!key) return null;
   let ok = false;
   try {
@@ -146,8 +152,8 @@ export async function verifyVisitor(request, config, deps) {
   if (!c) return null;
   const nowSec = deps.now() / 1000;
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
-  if (c.iss !== `https://${config.teamDomain}`) return null;
-  if (!aud.some((a) => typeof a === 'string' && config.audiences.includes(a))) return null;
+  if (c.iss !== `https://${access.teamDomain}`) return null;
+  if (!aud.some((a) => typeof a === 'string' && access.audiences.includes(a))) return null;
   if (typeof c.exp !== 'number' || nowSec > c.exp + CLOCK_SKEW_SEC) return null;
   if (c.nbf !== undefined && (typeof c.nbf !== 'number' || c.nbf > nowSec + CLOCK_SKEW_SEC)) return null;
   if (c.iat !== undefined && (typeof c.iat !== 'number' || c.iat > nowSec + CLOCK_SKEW_SEC)) return null;
@@ -155,6 +161,12 @@ export async function verifyVisitor(request, config, deps) {
 }
 
 // ---- Proxy ----
+
+function upstreamSetCookies(headers) {
+  if (typeof headers.getSetCookie === 'function') return headers.getSetCookie();
+  const v = headers.get('set-cookie');
+  return v ? [v] : [];
+}
 
 export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => fetch(...a), certsFetch = (...a) => fetch(...a), now = () => Date.now() } = {}) {
   const config = readConfig(env);
@@ -164,7 +176,13 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
   if (incoming.pathname !== '/api' && !incoming.pathname.startsWith('/api/')) return jsonError(404, 'NOT_FOUND', 'Not found');
   if (new URL(config.apiOrigin).host === incoming.host) return jsonError(503, 'PROXY_NOT_CONFIGURED', 'API_ORIGIN must not point at this site');
 
-  if (!(await verifyVisitor(request, config, { certsFetch, now }))) return jsonError(401, 'ACCESS_REQUIRED', 'Sign in through Cloudflare Access to use this site');
+  if (config.access && !(await verifyVisitor(request, config.access, { certsFetch, now }))) return jsonError(401, 'ACCESS_REQUIRED', 'Sign in through Cloudflare Access to use this site');
+
+  // Cross-site requests can't change anything: state-changing methods must come from this site. (The backend checks the
+  // Origin, the X-Requested-With header and the session's CSRF token as well.)
+  if (!SAFE_METHODS.has(request.method) && request.headers.get('origin') !== incoming.origin) {
+    return jsonError(403, 'CSRF_REJECTED', 'Request origin not allowed');
+  }
 
   // Fixed origin from configuration; only the path and query come from the request.
   const target = new URL(incoming.pathname + incoming.search, config.apiOrigin);
@@ -174,7 +192,13 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
     const v = request.headers.get(name);
     if (v !== null) headers.set(name, v);
   }
-  // Added after filtering, so nothing the client sent can replace them.
+  // Only the app's session cookie travels upstream; every other browser cookie stays here.
+  const session = cookie(request.headers.get('cookie'), SESSION_COOKIE);
+  if (session && SESSION_VALUE_RE.test(session)) headers.set('cookie', `${SESSION_COOKIE}=${session}`);
+  // Added after filtering, so nothing the client sent can replace them. CF-Connecting-IP is set by Cloudflare's edge
+  // (not the browser); the backend uses it only to key the sign-in rate limit, and only with a valid X-Proxy-Auth.
+  const ip = request.headers.get('cf-connecting-ip');
+  if (config.proxySecret && ip && IP_RE.test(ip)) headers.set('X-Proxy-Client-IP', ip);
   if (config.proxySecret) headers.set('X-Proxy-Auth', config.proxySecret);
   if (config.clientId) {
     headers.set('CF-Access-Client-Id', config.clientId);
@@ -197,6 +221,11 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
 
   const out = new Headers(upstream.headers);
   for (const name of DROP_RESPONSE_HEADERS) out.delete(name);
+  // Session cookie only, host-only (no Domain), so it stays scoped to this Pages hostname.
+  for (const c of upstreamSetCookies(upstream.headers)) {
+    const name = c.slice(0, c.indexOf('=')).trim();
+    if (name === SESSION_COOKIE && !/;\s*domain\s*=/i.test(c)) out.append('set-cookie', c);
+  }
 
   const location = upstream.headers.get('location');
   if (location && upstream.status >= 300 && upstream.status < 400) {

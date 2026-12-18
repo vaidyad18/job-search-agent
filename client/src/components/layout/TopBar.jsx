@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router';
-import { Moon, Settings, Sparkles, Sun, UserCircle, Plug } from 'lucide-react';
+import { LogOut, Moon, Settings, Sparkles, Sun, UserCircle, Plug } from 'lucide-react';
 import { PRIMARY_NAV } from './navigation.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { cn } from '../../lib/cn.js';
 
 const PANEL_ICONS = { profile: UserCircle, settings: Plug };
@@ -10,6 +11,7 @@ const PANEL_ICONS = { profile: UserCircle, settings: Plug };
 /** Small settings menu: profile, settings and theme live here instead of in the primary navigation. */
 function SettingsMenu({ onOpenPanel }) {
   const { theme, toggle } = useTheme();
+  const auth = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -62,6 +64,22 @@ function SettingsMenu({ onOpenPanel }) {
             {theme === 'dark' ? <Sun className="size-4 text-zinc-400" /> : <Moon className="size-4 text-zinc-400" />}
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
+          {auth.required && (
+            <>
+              <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-800" />
+              <button
+                role="menuitem"
+                className={item}
+                onClick={() => {
+                  setOpen(false);
+                  auth.signOut();
+                }}
+              >
+                <LogOut className="size-4 text-zinc-400" />
+                Sign out
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

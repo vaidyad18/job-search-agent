@@ -25,13 +25,13 @@ export function createHostGuard(allowedHosts = []) {
 export const hostGuard = createHostGuard();
 
 /**
- * Without Cloudflare Access configured, the API is local-only. A request that came through Cloudflare (e.g. a tunnel
+ * Without a proxy credential (PROXY_SHARED_SECRET or Cloudflare Access) configured, the API is local-only. A request that came through Cloudflare (e.g. a tunnel
  * that rewrites Host to "localhost") carries Cloudflare's headers — refuse it rather than serve it unauthenticated.
  */
 const CLOUDFLARE_HEADERS = ['cf-ray', 'cf-connecting-ip', 'cf-visitor', 'cf-access-jwt-assertion', 'cf-warp-tag-id'];
 export function rejectCloudflareTraffic(req, _res, next) {
   if (CLOUDFLARE_HEADERS.some((h) => req.headers[h] !== undefined)) {
-    return next(new AppError(403, 'This server is local-only: Cloudflare Access is not configured', { code: 'ACCESS_NOT_CONFIGURED' }));
+    return next(new AppError(403, 'This server is local-only: remote access is not configured', { code: 'ACCESS_NOT_CONFIGURED' }));
   }
   next();
 }

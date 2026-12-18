@@ -7,9 +7,12 @@ import { gmailService } from '../src/services/gmail/gmailService.js';
 import { env } from '../src/config/env.js';
 import { proxyRequest as rawProxy, readConfig, onRequest, __resetKeyCache } from '../../functions/api/[[path]].js';
 import { TEAM, AUD, OTHER_AUD, makeKey, sign, fakeCerts } from './accessHelpers.js';
+import { TEST_AUTH, TEST_PASSWORD } from './authHelpers.js';
 
 /**
- * The Cloudflare Pages Function (functions/api/[[path]].js), tested with Node's Request/Response.
+ * The Cloudflare Pages Function (functions/api/[[path]].js), tested with Node's Request/Response, in the OPTIONAL
+ * Cloudflare Access configuration (Part B: named tunnel + service token). The free setup (password sign-in + shared
+ * secret, no Access) is covered by quickTunnel.test.js and passwordAuth.test.js.
  * The last block runs the whole chain: browser → proxy → (simulated Cloudflare Access at the API hostname, which checks
  * the service token and adds a signed JWT) → the real Express app → back, through the Gmail OAuth redirect flow.
  */
@@ -24,10 +27,11 @@ beforeEach(() => {
   __resetKeyCache();
   certs = fakeCerts([USER_KEY]);
 });
-/** A signed-in visitor (Access adds Cf-Access-Jwt-Assertion on the Pages site). */
+/** A signed-in visitor (Access adds Cf-Access-Jwt-Assertion on the Pages site); browsers send Origin on writes. */
 const signedIn = (req, token = userToken()) => {
   const h = new Headers(req.headers);
   h.set('Cf-Access-Jwt-Assertion', token);
+  if (!['GET', 'HEAD'].includes(req.method) && !h.has('origin')) h.set('Origin', new URL(req.url).origin);
   return new Request(req, { headers: h });
 };
 const proxyRequest = (req, e, f) => rawProxy(signedIn(req), e, { fetch: f, certsFetch: certs });
@@ -64,8 +68,10 @@ describe('Pages proxy: configuration', () => {
       expect((await r.json()).error.code).toBe('PROXY_NOT_CONFIGURED');
       expect(f.calls).toHaveLength(0);
     }
-    expect(readConfig(ENV)).toEqual({ apiOrigin: 'https://api.example.com', clientId: 'id-123.access', clientSecret: 'server-side-secret', proxySecret: null, teamDomain: TEAM, audiences: [PAGES_AUD] });
+    expect(readConfig(ENV)).toEqual({ apiOrigin: 'https://api.example.com', clientId: 'id-123.access', clientSecret: 'server-side-secret', proxySecret: null, access: { teamDomain: TEAM, audiences: [PAGES_AUD] } });
+    // Access is optional, but if configured it must be complete and well-formed.
     for (const e of [{ ...ENV, CF_ACCESS_TEAM_DOMAIN: '' }, { ...ENV, CF_ACCESS_TEAM_DOMAIN: 'evil.example.com' }, { ...ENV, CF_ACCESS_AUD: '' }, { ...ENV, CF_ACCESS_AUD: 'short' }]) expect(readConfig(e)).toBe(null);
+    expect(readConfig({ ...ENV, CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '' }).access).toBe(null);
   });
 
   it('refuses to proxy to itself', async () => {
@@ -81,7 +87,7 @@ describe('Pages proxy: configuration', () => {
   });
 });
 
-describe('Pages proxy: visitor must be signed in through Access', () => {
+describe('Pages proxy: when Access is configured, the visitor must also be signed in through Access', () => {
   const call = (headers = {}) => {
     const f = recorder();
     return rawProxy(new Request(`${PAGES}/api/profile`, { headers }), ENV, { fetch: f, certsFetch: certs }).then((r) => ({ r, f }));
@@ -281,18 +287,35 @@ describe('Pages proxy → Access → API: full Gmail OAuth flow', () => {
       req.end(body);
     });
   };
-  const viaProxy = (path, init) => proxyRequest(new Request(`${PAGES}${path}`, init), ENV, edge);
+  // A tiny browser: keeps the session cookie the site sets and the CSRF token from sign-in.
+  let jar = '';
+  let csrf = '';
+  const viaProxy = async (path, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (jar && !headers.has('cookie')) headers.set('cookie', jar);
+    if (csrf && init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrf);
+    const r = await proxyRequest(new Request(`${PAGES}${path}`, { ...init, headers }), ENV, edge);
+    const set = r.headers.getSetCookie().find((c) => c.startsWith('__Host-jsa_session='));
+    if (set) jar = set.split(';')[0];
+    return r;
+  };
   const post = (path, body) => viaProxy(path, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Requested-With': 'job-agent' }, body: JSON.stringify(body ?? {}) });
 
   beforeAll(async () => {
-    const app = createApp({ production: true, allowedHosts: [API_HOST], proxySecret: null, access: { teamDomain: TEAM, audiences: [AUD] }, accessVerifier: createAccessVerifier({ teamDomain: TEAM, audiences: [AUD], fetchImpl: fakeCerts([KEY]) }) });
+    const app = createApp({ production: true, allowedHosts: [API_HOST], proxySecret: null, auth: TEST_AUTH, clientOrigin: PAGES, access: { teamDomain: TEAM, audiences: [AUD] }, accessVerifier: createAccessVerifier({ teamDomain: TEAM, audiences: [AUD], fetchImpl: fakeCerts([KEY]) }) });
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     port = server.address().port;
   });
   afterAll(() => new Promise((r) => server.close(r)));
-  beforeEach(() => {
+  beforeEach(async () => {
     edgeCalls = [];
+    jar = '';
+    csrf = '';
+    const login = await post('/api/auth/login', { password: TEST_PASSWORD });
+    expect(login.status).toBe(200);
+    csrf = (await login.json()).csrfToken;
+    expect(jar).toMatch(/^__Host-jsa_session=/);
     const idToken = `x.${Buffer.from(JSON.stringify({ email: 'me@gmail.com', email_verified: true })).toString('base64url')}.y`;
     google = { sent: 0 };
     __setGoogleFetch(async (url, opts) => {
@@ -320,13 +343,13 @@ describe('Pages proxy → Access → API: full Gmail OAuth flow', () => {
     const state = authUrl.searchParams.get('state');
 
     // Google sends the browser back to <site>/api/gmail/oauth/callback?code=…&state=…
-    const cb = await viaProxy(`/api/gmail/oauth/callback?code=good-code&state=${encodeURIComponent(state)}`, { headers: { Cookie: 'CF_Authorization=user-session' } });
+    const cb = await viaProxy(`/api/gmail/oauth/callback?code=good-code&state=${encodeURIComponent(state)}`, { headers: { Cookie: `CF_Authorization=user-session; ${jar}` } });
     expect(cb.status).toBe(302);
     const loc = new URL(cb.headers.get('location'));
     expect(loc.origin).toBe(new URL(env.CLIENT_ORIGIN).origin);
     expect(loc.pathname).toBe('/settings');
     expect(loc.searchParams.get('gmail')).toBe('connected');
-    expect(cb.headers.get('set-cookie')).toBe(null);
+    expect(cb.headers.get('set-cookie')).toBe(null); // the session is kept as it was
 
     const status = await (await viaProxy('/api/gmail/status')).json();
     expect(status).toMatchObject({ connected: true, account_email: 'me@gmail.com' });

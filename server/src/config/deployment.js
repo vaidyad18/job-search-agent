@@ -1,5 +1,8 @@
 /**
- * Deployment settings for running behind Cloudflare Tunnel + Cloudflare Access.
+ * Deployment settings for running behind a Cloudflare Tunnel (see docs/DEPLOYMENT.md).
+ *
+ * The user's own sign-in (APP_PASSWORD_HASH + SESSION_SECRET, see auth/ and middleware/sessionAuth.js) is always
+ * required when the API is exposed. On top of it, the backend must only accept requests from the Pages Function:
  *
  * - ALLOWED_HOSTS: extra Host names the API answers to (the tunnel hostname). Local names are always allowed.
  * - CF_ACCESS_TEAM_DOMAIN: the Zero Trust team domain, e.g. "myteam.cloudflareaccess.com". Signing keys are fetched
@@ -11,8 +14,8 @@
  *   .env. Used with a Cloudflare Quick Tunnel (trycloudflare.com), where Cloudflare Access can't protect the API hostname:
  *   every request must carry it in the X-Proxy-Auth header.
  *
- * Authentication is REQUIRED (the server refuses to start without it) in production, and whenever a non-local host is
- * allowed: Cloudflare Access (CF_ACCESS_*), the proxy secret, or both (then both are checked).
+ * In production, and whenever a non-local host is allowed, the server refuses to start without the sign-in settings AND
+ * a proxy credential: the proxy secret, Cloudflare Access (CF_ACCESS_*, optional/future), or both (then both are checked).
  */
 export const LOCAL_HOSTNAMES = Object.freeze(['localhost', '127.0.0.1', '[::1]', '::1']);
 export const TEAM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
@@ -50,6 +53,8 @@ export function parseAccessConfig({ teamDomain, aud }) {
 export const accessRequired = ({ production, allowedHosts }) => !!production || allowedHosts.length > 0;
 
 export const PROXY_AUTH_HEADER = 'x-proxy-auth';
+/** Set by the Pages Function (visitor IP); honoured only together with a valid X-Proxy-Auth. */
+export const PROXY_CLIENT_IP_HEADER = 'x-proxy-client-ip';
 const SECRET_RE = /^[A-Za-z0-9_-]{43,256}$/;
 
 /**
@@ -62,5 +67,19 @@ export function parseProxySecret(value) {
   if (!SECRET_RE.test(s) || new Set(s).size < 12) {
     throw new Error('PROXY_SHARED_SECRET must be at least 32 random bytes, e.g. node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'base64url\'))"');
   }
+  return s;
+}
+
+/**
+ * Parse SESSION_SECRET (signs session cookies and CSRF tokens); null when unset. Same strength rule as the proxy secret,
+ * and it must be a different value.
+ */
+export function parseSessionSecret(value, proxySecret) {
+  const s = String(value ?? '').trim();
+  if (!s) return null;
+  if (!SECRET_RE.test(s) || new Set(s).size < 12) {
+    throw new Error('SESSION_SECRET must be at least 32 random bytes. Generate it with: npm run auth:secret -w server');
+  }
+  if (proxySecret && s === proxySecret) throw new Error('SESSION_SECRET must be different from PROXY_SHARED_SECRET');
   return s;
 }

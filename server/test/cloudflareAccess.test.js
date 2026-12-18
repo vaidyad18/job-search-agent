@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import { TEST_AUTH, TEST_HASH, TEST_PASSWORD, TEST_SESSION_SECRET, PAGES_ORIGIN } from './authHelpers.js';
 import { createAccessVerifier } from '../src/middleware/cloudflareAccess.js';
 import { parseAccessConfig, parseAllowedHosts, accessRequired } from '../src/config/deployment.js';
 import { TEAM, ISSUER, AUD, OTHER_AUD, makeKey, sign, fakeCerts, at } from './accessHelpers.js';
@@ -155,11 +156,12 @@ describe('deployment configuration', () => {
 
 describe('app with Cloudflare Access', () => {
   const access = { teamDomain: TEAM, audiences: [AUD] };
-  const mk = (opts = {}) => createApp({ allowedHosts: ['api.example.com'], access, proxySecret: null, accessVerifier: createAccessVerifier({ ...access, fetchImpl: fakeCerts([K1]) }), ...opts });
+  const mk = (opts = {}) => createApp({ allowedHosts: ['api.example.com'], access, proxySecret: null, auth: TEST_AUTH, clientOrigin: PAGES_ORIGIN, accessVerifier: createAccessVerifier({ ...access, fetchImpl: fakeCerts([K1]) }), ...opts });
 
-  it('refuses to build an app in production or with public hosts but no Access config', () => {
-    expect(() => createApp({ production: true, access: null, proxySecret: null, allowedHosts: [] })).toThrow(/Authentication/);
-    expect(() => createApp({ production: false, access: null, proxySecret: null, allowedHosts: ['api.example.com'] })).toThrow(/Authentication/);
+  it('refuses to build an app in production or with public hosts without sign-in and a proxy credential', () => {
+    expect(() => createApp({ production: true, access: null, proxySecret: null, auth: TEST_AUTH, allowedHosts: [] })).toThrow(/proxy credential/);
+    expect(() => createApp({ production: false, access: null, proxySecret: null, auth: TEST_AUTH, allowedHosts: ['api.example.com'] })).toThrow(/proxy credential/);
+    expect(() => createApp({ production: true, access, proxySecret: null, auth: null, allowedHosts: [] })).toThrow(/Sign-in/);
   });
 
   it('requires a valid token on every route, including from localhost (no bypass)', async () => {
@@ -179,8 +181,13 @@ describe('app with Cloudflare Access', () => {
 
   it('serves the API with a valid token on the allowed host, and still blocks other hosts and CSRF', async () => {
     const app = mk();
-    const ok = await request(app).get('/api/health').set('Host', 'api.example.com').set('Cf-Access-Jwt-Assertion', sign(K1));
+    // Past Access, the user's own sign-in still applies.
+    const ok = await request(app).get('/api/auth/session').set('Host', 'api.example.com').set('Cf-Access-Jwt-Assertion', sign(K1));
     expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ required: true, authenticated: false });
+    const noSession = await request(app).get('/api/health').set('Host', 'api.example.com').set('Cf-Access-Jwt-Assertion', sign(K1));
+    expect(noSession.status).toBe(401);
+    expect(noSession.body.error.code).toBe('AUTH_REQUIRED');
     const otherHost = await request(app).get('/api/health').set('Host', 'evil.example.com').set('Cf-Access-Jwt-Assertion', sign(K1));
     expect(otherHost.status).toBe(403);
     expect(otherHost.body.error.code).toBe('HOST_NOT_ALLOWED');
@@ -225,7 +232,7 @@ function startServer(extraEnv, { waitMs = 8000 } = {}) {
   return new Promise((resolve) => {
     const env = { PATH: process.env.PATH, NODE_ENV: 'production', HOST: '127.0.0.1', DATABASE_FILE: ':memory:', TOKEN_ENCRYPTION_KEY: '0'.repeat(64), AI_PROVIDER: 'mock', BROWSER_RENDERING: 'off', LOG_LEVEL: 'info',
       // Explicit blanks override any .env on the machine (existing env vars win; blank = unset).
-      ALLOWED_HOSTS: '', CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '', PROXY_SHARED_SECRET: '', EMAIL_SENDING: '', ...extraEnv };
+      ALLOWED_HOSTS: '', CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '', PROXY_SHARED_SECRET: '', EMAIL_SENDING: '', APP_PASSWORD_HASH: '', SESSION_SECRET: '', SESSION_TTL_HOURS: '', CLIENT_ORIGIN: PAGES_ORIGIN, ...extraEnv };
     const child = spawn(process.execPath, ['src/index.js'], { cwd: SERVER_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     const done = (r) => {
@@ -243,16 +250,19 @@ function startServer(extraEnv, { waitMs = 8000 } = {}) {
 }
 
 describe('production startup fails closed', () => {
-  it('exits without Access settings', async () => {
+  it('exits without sign-in settings, and without a proxy credential', async () => {
     const r = await startServer({ PORT: '45101' });
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/NODE_ENV=production requires authentication/);
+    expect(r.out).toMatch(/NODE_ENV=production requires sign-in/);
+    const noProxy = await startServer({ PORT: '45101', APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+    expect(noProxy.code).toBe(1);
+    expect(noProxy.out).toMatch(/NODE_ENV=production requires a proxy credential/);
   });
 
-  it('exits when a public host is allowed without Access, even in development', async () => {
+  it('exits when a public host is allowed without authentication, even in development', async () => {
     const r = await startServer({ NODE_ENV: 'development', PORT: '45102', ALLOWED_HOSTS: 'api.example.com' });
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/ALLOWED_HOSTS exposes the API/);
+    expect(r.out).toMatch(/ALLOWED_HOSTS \(the API is reachable beyond localhost\) requires sign-in/);
   });
 
   it('exits with only half of the Access settings, or a non-Cloudflare team domain', async () => {
@@ -266,14 +276,27 @@ describe('production startup fails closed', () => {
     expect(weak.out).toMatch(/PROXY_SHARED_SECRET must be at least 32 random bytes/);
     expect(weak.out).not.toContain('password123');
     const secret = crypto.randomBytes(32).toString('base64url');
-    const r = await startServer({ PORT: '45107', ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: secret });
+    const r = await startServer({ PORT: '45107', ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: secret, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
     try {
       expect(r.listening).toBe(true);
       expect(r.out).not.toContain(secret);
+      expect(r.out).not.toContain(TEST_HASH);
+      expect(r.out).not.toContain(TEST_SESSION_SECRET);
       const none = await fetch('http://127.0.0.1:45107/api/health');
       expect(none.status).toBe(401);
       expect((await none.json()).error.code).toBe('PROXY_AUTH_REQUIRED');
-      const ok = await fetch('http://127.0.0.1:45107/api/gmail/status', { headers: { 'X-Proxy-Auth': secret } });
+      const noSession = await fetch('http://127.0.0.1:45107/api/gmail/status', { headers: { 'X-Proxy-Auth': secret } });
+      expect(noSession.status).toBe(401);
+      expect((await noSession.json()).error.code).toBe('AUTH_REQUIRED');
+      const login = await fetch('http://127.0.0.1:45107/api/auth/login', {
+        method: 'POST',
+        headers: { 'X-Proxy-Auth': secret, 'X-Requested-With': 'job-agent', Origin: PAGES_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: TEST_PASSWORD }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = login.headers.getSetCookie()[0];
+      expect(cookie).toMatch(/^__Host-jsa_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800/);
+      const ok = await fetch('http://127.0.0.1:45107/api/gmail/status', { headers: { 'X-Proxy-Auth': secret, Cookie: cookie.split(';')[0] } });
       expect(ok.status).toBe(200);
       expect((await ok.json()).sending_enabled).toBe(false); // production default until EMAIL_SENDING=enabled
     } finally {
@@ -282,7 +305,7 @@ describe('production startup fails closed', () => {
   }, 20000);
 
   it('starts with full settings and still refuses unauthenticated requests', async () => {
-    const r = await startServer({ PORT: '45105', ALLOWED_HOSTS: 'api.example.com', CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD });
+    const r = await startServer({ PORT: '45105', ALLOWED_HOSTS: 'api.example.com', CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
     try {
       expect(r.listening).toBe(true);
       const res = await fetch('http://127.0.0.1:45105/api/health');
