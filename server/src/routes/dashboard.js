@@ -18,4 +18,6 @@ const query = z.object({
 
 const router = Router();
 router.get('/summary', validate({ query }), async (req, res) => res.json(await dashboardService.summary(req.valid.query)));
+router.get('/jobs', async (_req, res) => res.json(await dashboardService.jobs()));
+router.get('/outreach', async (_req, res) => res.json(await dashboardService.emailOutreach()));
 export default router;

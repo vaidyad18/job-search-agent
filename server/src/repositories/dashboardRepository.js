@@ -77,6 +77,79 @@ export const dashboardRepository = {
       .orderBy('f.due_date')
       .limit(limit),
 
+  /**
+   * One row per job with its referral progress, counted from stored rows only: people linked (excluding rejected),
+   * email drafts waiting, emails sent (email_messages with status "sent", follow-ups included), replies recorded,
+   * open follow-ups due today or earlier, and the latest activity.
+   */
+  async jobsOverview(db = getDb()) {
+    const today = db.raw("date('now','localtime')");
+    const rows = await db('jobs as j')
+      .join('companies as c', 'c.id', 'j.company_id')
+      .select(
+        'j.id',
+        'j.title',
+        'j.location',
+        'j.job_url',
+        'j.created_at',
+        'c.name as company_name',
+        db('job_contacts as jc').join('contacts as k', 'k.id', 'jc.contact_id').whereRaw('jc.job_id = j.id').whereNot('k.review_status', 'rejected').count('*').as('people'),
+        db('outreach as o').whereRaw('o.job_id = j.id').where('o.channel', 'email').whereIn('o.status', ['draft', 'approved']).count('*').as('drafts'),
+        db('email_messages as e').join('outreach as o', 'o.id', 'e.outreach_id').whereRaw('o.job_id = j.id').where('e.status', 'sent').count('*').as('emails_sent'),
+        db('outreach as o').whereRaw('o.job_id = j.id').where('o.status', 'replied').count('*').as('replies'),
+        db('followups as f').join('outreach as o', 'o.id', 'f.outreach_id').whereRaw('o.job_id = j.id').whereIn('f.status', OPEN_FU).where('f.due_date', '<=', today).count('*').as('followups_due'),
+        db('outreach as o').whereRaw('o.job_id = j.id').max('o.updated_at').as('last_outreach_at')
+      )
+      .orderBy('j.created_at', 'desc')
+      .orderBy('j.id', 'desc');
+    return rows.map((r) => ({
+      ...r,
+      people: Number(r.people),
+      drafts: Number(r.drafts),
+      emails_sent: Number(r.emails_sent),
+      replies: Number(r.replies),
+      followups_due: Number(r.followups_due),
+      last_activity_at: [r.created_at, r.last_outreach_at].filter(Boolean).sort().at(-1),
+    }));
+  },
+
+  /**
+   * Email outreach with the outcome of its first send (latest email_messages row without a follow-up): "sent",
+   * "failed" (definitely not sent) or "sending" (outcome unknown — never retried automatically), plus the next open follow-up.
+   */
+  async emailOutreach(db = getDb()) {
+    const lastSend = (col) =>
+      db('email_messages as e').whereRaw('e.outreach_id = o.id').whereNull('e.followup_id').orderBy('e.id', 'desc').limit(1).select(col);
+    const rows = await db('outreach as o')
+      .join('jobs as j', 'j.id', 'o.job_id')
+      .join('companies as c', 'c.id', 'j.company_id')
+      .join('contacts as k', 'k.id', 'o.contact_id')
+      .where('o.channel', 'email')
+      .select(
+        'o.id',
+        'o.job_id',
+        'o.contact_id',
+        'o.status',
+        'o.subject',
+        'o.sent_at',
+        'o.replied_at',
+        'o.updated_at',
+        'j.title as job_title',
+        'c.name as company_name',
+        'k.full_name as contact_name',
+        'k.designation as contact_designation',
+        'k.email as contact_email',
+        lastSend('e.id').as('last_email_id'),
+        lastSend('e.status').as('last_send_status'),
+        lastSend('e.error').as('last_send_error'),
+        db('followups as f').whereRaw('f.outreach_id = o.id').whereIn('f.status', OPEN_FU).min('f.due_date').as('next_followup_due'),
+        db('followups as f').whereRaw('f.outreach_id = o.id').whereIn('f.status', ['sent']).count('*').as('followups_sent')
+      )
+      .orderBy('o.updated_at', 'desc')
+      .orderBy('o.id', 'desc');
+    return rows.map((r) => ({ ...r, followups_sent: Number(r.followups_sent) }));
+  },
+
   upcomingInterviews: (limit = 5, db = getDb()) =>
     db('interviews as i')
       .join('applications as a', 'a.id', 'i.application_id')

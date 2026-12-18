@@ -10,7 +10,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, optionLabel } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 import { ExtractFailureNotice, BasicDetailsForm } from '../../components/shared/AddJobFallback.jsx';
-import { emptyInputs, failureFromError, prefillFromFailure, submitAction, basicJobPayload } from '../../lib/addJobFlow.js';
+import { emptyInputs, failureFromError, prefillFromFailure, submitAction, basicJobPayload, extractedJobPayload } from '../../lib/addJobFlow.js';
 
 const empty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
 
@@ -178,17 +178,9 @@ export default function AddJobPage() {
     setBusy('save');
     setErrors({});
     try {
-      const job = await jobsApi.create({
-        ...formToJob(form),
-        title: inputs.title.trim(),
-        company: { name: inputs.company.trim(), website: result.draft.company.website || fetched?.company_website || null },
-        source_type: result.draft.source_type,
-        ats_job_id: result.draft.ats_job_id ?? fetched?.ats_job_id ?? null,
-        raw_extraction: result.draft.raw_extraction ?? null,
-        original_description: result.draft.original_description ?? inputs.description,
-        hiring_contacts: result.draft.hiring_contacts ?? [],
-        field_meta: meta,
-      });
+      const job = await jobsApi.create(
+        extractedJobPayload({ fields: formToJob(form), draft: result.draft, company: inputs.company, title: inputs.title, fetched, meta, description: inputs.description })
+      );
       toast.success('Job saved');
       navigate(`/jobs/${job.id}`);
     } catch (err) {

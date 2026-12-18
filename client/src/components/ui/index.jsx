@@ -110,3 +110,8 @@ export function AsyncBoundary({ state, children }) {
   if (state.error && state.data === undefined) return <ErrorState error={state.error} onRetry={state.reload} />;
   return children(state.data);
 }
+
+/** Placeholder block while content loads. */
+export function Skeleton({ className, style }) {
+  return <div aria-hidden="true" style={style} className={cn('animate-pulse rounded-md bg-zinc-200/70 dark:bg-zinc-800', className)} />;
+}

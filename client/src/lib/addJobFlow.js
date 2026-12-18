@@ -58,3 +58,21 @@ export function basicJobPayload(inputs) {
     field_meta: { title: userMeta, company_name: userMeta, ...(url && { job_url: userMeta }), ...(location && { location: userMeta }) },
   };
 }
+
+/**
+ * POST /api/jobs payload for a job read from its page (or a pasted JD). `fields` is formToJob() of the (possibly edited)
+ * extracted form; company and title are what the user confirmed. Everything else comes from the extraction as-is.
+ */
+export function extractedJobPayload({ fields, draft, company, title, fetched = null, meta = null, description = null }) {
+  return {
+    ...fields,
+    title: title.trim(),
+    company: { name: company.trim(), website: draft.company?.website || fetched?.company_website || null },
+    source_type: draft.source_type,
+    ats_job_id: draft.ats_job_id ?? fetched?.ats_job_id ?? null,
+    raw_extraction: draft.raw_extraction ?? null,
+    original_description: draft.original_description ?? description,
+    hiring_contacts: draft.hiring_contacts ?? [],
+    field_meta: meta,
+  };
+}

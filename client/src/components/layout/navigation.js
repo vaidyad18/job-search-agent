@@ -1,32 +1,21 @@
+import { Home, LayoutDashboard } from 'lucide-react';
 
-import {
-  Briefcase,
-  Users,
-  Send,
-  CalendarClock,
-  UserCircle,
-  Settings,
-} from 'lucide-react';
-
-export const NAV_SECTIONS = [
-  {
-    items: [
-      { to: '/jobs', label: 'Find Jobs', icon: Briefcase },
-      { to: '/contacts', label: 'Contacts', icon: Users },
-    ],
-  },
-  {
-    title: 'Email Outreach',
-    items: [
-      { to: '/outreach', label: 'Email Outreach', icon: Send },
-      { to: '/followups', label: 'Follow-ups', icon: CalendarClock },
-    ],
-  },
-  {
-    title: 'Settings',
-    items: [
-      { to: '/profile', label: 'My Profile', icon: UserCircle },
-      { to: '/settings', label: 'Settings', icon: Settings },
-    ],
-  },
+/** The only two primary destinations. Everything else is reached from them (or from the settings menu). */
+export const PRIMARY_NAV = [
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
 ];
+
+/** Secondary panels opened from the settings menu (URL: ?panel=<id>), so they never become separate pages. */
+export const PANELS = [
+  { id: 'profile', label: 'Profile & resume', description: 'What every email is allowed to say about you.' },
+  { id: 'settings', label: 'Settings & integrations', description: 'Gmail, AI provider, sending limits and defaults.' },
+];
+export const isPanel = (id) => PANELS.some((p) => p.id === id);
+
+/** Where /settings and /profile now lead: Home with that panel open, keeping any other query parameters. */
+export function panelUrl(panel, search = '') {
+  const params = new URLSearchParams(search);
+  params.set('panel', panel);
+  return `/?${params}`;
+}

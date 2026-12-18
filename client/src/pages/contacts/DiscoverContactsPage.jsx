@@ -13,6 +13,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
+import { SOURCE_LABEL } from '../../lib/homeFlow.js';
 
 const ROLE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -23,7 +24,6 @@ const ROLE_FILTERS = [
   { key: 'sde1', label: 'SDE I', levels: ['engineer_i'] },
   { key: 'recruiters', label: 'Recruiters', levels: ['recruiter', 'talent_acquisition'] },
 ];
-const SOURCE_LABEL = { search_api: 'Web search', team_page: 'Team page', job_posting: 'Job posting', github: 'GitHub', blog: 'Eng. blog', manual: 'Manual', company_website: 'Website' };
 
 function Chip({ active, onClick, children }) {
   return (
