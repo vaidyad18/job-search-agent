@@ -2,6 +2,7 @@ import { detectAts } from '../../integrations/ats/index.js';
 import { fetchJob as fetchOracleJob, oracleRefsFromPage } from '../../integrations/ats/oracle.js';
 import { JOB_SOURCE_TYPES } from '../../db/enums.js';
 import { fetchPage } from '../../utils/http.js';
+import { renderJobPage, browserRenderingEnabled } from './browserRender.js';
 import { extractJsonLdJob } from './jsonld.js';
 import { extractFromHtml, parsePageTitle } from './htmlExtract.js';
 import { detectSkills, detectExperience } from './keywords.js';
@@ -48,6 +49,8 @@ function makeGround(text) {
 async function gather({ url, text }) {
   const steps = [];
   let base = {};
+  let htmlWeak = false; // only a page <title>/<h1> was found — not trustworthy as job details
+  let jsShell = false;
   if (url) {
     const host = domainFromUrl(url);
     if (!host) throw new AppError(400, 'Invalid URL', { code: 'INVALID_URL' });
@@ -81,6 +84,25 @@ async function gather({ url, text }) {
             base = { ...html, ...pickDefined(base) };
             const ok = html.description?.length > 300;
             steps.push({ step: 'html', status: ok ? 'ok' : 'weak', note: ok ? undefined : 'Very little text found (page may require JavaScript) — paste the description instead' });
+            if (!ok) {
+              htmlWeak = true;
+              if (isClientRenderedShell(page.body)) {
+                jsShell = true;
+                steps.push({ step: 'page_rendering', status: 'requires_javascript', note: 'The site returned an empty page shell; the job is loaded later by JavaScript in the browser, so there are no job details or structured data to read' });
+              }
+            }
+            await supplementFromOracle(base, page.body, steps);
+          }
+          // Last resort: static extraction found no usable job details → render with a headless browser.
+          if (String(base.description || '').length < 300 && browserRenderingEnabled()) {
+            const rendered = await renderStep(page.url, steps);
+            if (rendered) {
+              base = rendered;
+              htmlWeak = false;
+              jsShell = false;
+              await supplementFromOracle(base, rendered.rendered_html, steps);
+              delete base.rendered_html;
+            }
           }
         } catch (err) {
           steps.push({ step: 'fetch_page', status: 'error', note: err.message });
@@ -107,8 +129,13 @@ async function gather({ url, text }) {
   }
   if (!base.description || base.description.length < 50) {
     // Recoverable: whatever was found (never guessed) is returned so the user can save the job with basic details.
-    const partial = pickDefined({ title: base.title, company_name: base.company_name, location: base.location, job_url: base.job_url || url });
-    throw new AppError(422, 'Could not extract a job description from this URL. Paste the job description instead, or save the job with basic details.', { code: 'PASTE_REQUIRED', details: { steps, partial } });
+    // A weak HTML result's title is usually the site's own <title> ("Jobs | Acme"), not the job — don't offer it as one.
+    const trusted = htmlWeak && base.source_type === 'html' ? {} : { title: base.title, company_name: base.company_name, location: base.location };
+    const partial = pickDefined({ ...trusted, job_url: base.job_url || url });
+    const message = jsShell
+      ? 'This job page is loaded by JavaScript in the browser, so the server received an empty page without the job details. Paste the job description instead, or save the job with basic details.'
+      : 'Could not extract a job description from this URL. Paste the job description instead, or save the job with basic details.';
+    throw new AppError(422, message, { code: 'PASTE_REQUIRED', details: { steps, partial } });
   }
   return { base, steps };
 }
@@ -137,9 +164,9 @@ export async function extractJob({ url, text, company_name, title }) {
   set('title', title?.trim(), 'explicit', 1, 'user');
 
   // 1. Structured sources (ATS APIs / JSON-LD).
-  const structSrc = base.source_type === 'manual' ? null : base.source_type;
+  const structSrc = base.source_type === 'manual' ? null : base.rendered ? `${base.source_type}_rendered` : base.source_type;
   if (structSrc) {
-    const c = structSrc === 'html' ? 0.7 : CONF.structured; // page <h1>/og tags are weaker than ATS/JSON-LD
+    const c = base.source_type === 'html' ? 0.7 : CONF.structured; // page <h1>/og tags are weaker than ATS/JSON-LD
     const conflicted = new Set((base.conflicts || []).map((x) => x.field));
     for (const f of ['title', 'location', 'department', 'employment_type', 'workplace_type', 'experience_text', 'application_url'])
       set(f, base[f], 'explicit', conflicted.has(f) ? CONF.guess : base.field_sources?.[f] ? CONF.structured : c, base.field_sources?.[f] || structSrc);
@@ -295,8 +322,18 @@ const sameTitle = (a, b) => norm(a) && norm(a) === norm(b);
  * Values already on the page are kept; disagreements are surfaced as conflicts, never silently resolved.
  */
 async function supplementFromOracle(base, html, steps) {
-  const refs = oracleRefsFromPage(html, base.raw?.identifier);
-  if (!refs.length) return;
+  const reqId = base.raw?.identifier ?? requisitionIdFromPage(html);
+  const refs = oracleRefsFromPage(html, reqId);
+  if (!refs.length) {
+    const hasLink = /oraclecloud\.com\/hcmUI\/CandidateExperience\//i.test(html || '');
+    if (hasLink || reqId) {
+      const missing = hasLink ? 'no requisition ID' : 'no Oracle HCM Candidate Experience link';
+      steps.push({ step: 'oracle_bridge', status: 'not_found', note: `The page has ${missing}, so the matching Oracle HCM job couldn't be looked up` });
+    } else {
+      steps.push({ step: 'oracle_bridge', status: 'not_found', note: 'The page HTML has no Oracle HCM link or requisition ID to look up' });
+    }
+    return;
+  }
   for (const ref of refs) {
     let job;
     try {
@@ -319,6 +356,11 @@ async function supplementFromOracle(base, html, steps) {
         base.field_sources[field] = 'oracle_hcm';
       }
     };
+    // A thin HTML page (no JSON-LD) gets its description from the matched public requisition.
+    if (String(base.description || '').length < 300 && job.description?.length > String(base.description || '').length) {
+      base.description = job.description;
+      base.field_sources.description = 'oracle_hcm';
+    }
     fill('responsibilities', 'responsibilities_hint');
     fill('qualifications', 'qualifications_hint');
     fill('workplace_type');
@@ -334,6 +376,49 @@ async function supplementFromOracle(base, html, steps) {
     return;
   }
 }
+/** A requisition number the page itself labels ("ReqID 2443207", "Requisition ID: 2443207", "Job ID #2443207"). */
+function requisitionIdFromPage(html) {
+  const text = String(html || '').replace(/<[^>]+>/g, ' ').replace(/\\u003C[^>]*>/gi, ' ').replace(/&nbsp;|\s+/g, ' ');
+  const m = text.match(/\b(?:Req(?:uisition)?\.?\s*(?:ID|No\.?|Number|#)|ReqID|Job\s*(?:ID|Requisition))\s*[:#]?\s*(\d{4,20})\b/i);
+  return m ? m[1] : null;
+}
+
+/** Single-page-app shell: an empty mount point and (almost) no text, e.g. Nuxt with data-ssr="false". */
+function isClientRenderedShell(html) {
+  const h = String(html || '');
+  const emptyMount = /<div id="(?:__nuxt|__next|root|app)"[^>]*>\s*<\/div>/i.test(h);
+  const csrFlag = /data-ssr="false"/i.test(h) || /window\.__NUXT__\s*=\s*\{\s*\}/.test(h);
+  const bodyText = (h.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] || '').replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, '').trim();
+  return (emptyMount || csrFlag) && bodyText.length < 200;
+}
+
+/**
+ * Render the page in a headless browser and re-run the same static extractors (JSON-LD, then HTML) on the rendered DOM.
+ * Returns the new base (marked rendered) or null, always recording a `browser_render` step with the outcome.
+ */
+async function renderStep(url, steps) {
+  let r;
+  try {
+    r = await renderJobPage(url);
+  } catch (e) {
+    const status = { BROWSER_TIMEOUT: 'timeout', BROWSER_UNAVAILABLE: 'unavailable', BROWSER_BLOCKED: 'blocked', BROWSER_NAVIGATION_FAILED: 'navigation_failed', INVALID_URL: 'blocked' }[e.code] || 'error';
+    steps.push({ step: 'browser_render', status, note: e.message });
+    return null;
+  }
+  const ld = extractJsonLdJob(r.html, r.url);
+  if (ld?.description?.length >= 50) {
+    steps.push({ step: 'browser_render', status: 'ok', note: `Rendered with a headless browser; job details read from the page's structured data (${r.requests.allowed} requests, ${r.requests.blocked} blocked)` });
+    return { ...ld, rendered: true, rendered_html: r.html, raw: { ...(ld.raw || {}), rendered: true } };
+  }
+  const html = extractFromHtml(r.html, r.url);
+  if (html.description?.length > 300 && r.contentFound) {
+    steps.push({ step: 'browser_render', status: 'ok', note: `Rendered with a headless browser; job details read from the visible page text (${r.requests.allowed} requests, ${r.requests.blocked} blocked)` });
+    return { ...html, rendered: true, rendered_html: r.html, raw: { ...(html.raw || {}), rendered: true } };
+  }
+  steps.push({ step: 'browser_render', status: 'no_job_details', note: 'The page was rendered, but it still showed no job details' });
+  return null;
+}
+
 const humanizeEnum = (v) => String(v).replace(/_/g, ' ');
 
 /** The job URL's own domain is the company website only when it's not an ATS and its name matches the company. */

@@ -14,7 +14,7 @@ for (const p of [path.join(REPO_ROOT, '.env'), path.join(SERVER_ROOT, '.env')]) 
 
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
 // An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
-const BLANK_MEANS_DEFAULT = ['AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS'];
+const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS'];
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -60,6 +60,13 @@ const schema = z.object({
   HUNTER_API_KEY: optional,
   TOMBA_API_KEY: optional,
   TOMBA_API_SECRET: optional,
+  // Headless-browser fallback for job pages that only render with JavaScript (see services/jobs/browserRender.js).
+  // "auto": used only when static extraction finds no usable job details. "off": never. Tests default to "off".
+  BROWSER_RENDERING: z.enum(['auto', 'off']).optional(),
+  // Optional path to a Chromium/Chrome binary; otherwise the browser installed by `npx playwright-core install` is used.
+  BROWSER_EXECUTABLE_PATH: optional,
+  BROWSER_RENDER_TIMEOUT_MS: z.coerce.number().int().min(5000).max(120_000).default(25_000),
+  BROWSER_IDLE_CLOSE_MS: z.coerce.number().int().min(0).max(600_000).default(60_000),
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
   GOOGLE_REDIRECT_URI: z.string().url().default('http://localhost:4000/api/gmail/oauth/callback'),
@@ -83,6 +90,7 @@ export const env = Object.freeze({
       : path.resolve(SERVER_ROOT, parsed.data.DATABASE_FILE),
   UPLOAD_PATH: path.resolve(SERVER_ROOT, parsed.data.UPLOAD_DIR),
   isTest: parsed.data.NODE_ENV === 'test',
+  BROWSER_RENDERING: parsed.data.BROWSER_RENDERING ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'auto'),
   isDev: parsed.data.NODE_ENV === 'development',
 });
 

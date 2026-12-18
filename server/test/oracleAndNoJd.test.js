@@ -12,7 +12,8 @@ import { buildFacts } from '../src/ai/prompts/outreach.js';
 import { seedOutreach, goodDraft } from './outreachHelpers.js';
 
 const FIX = new URL('./fixtures/oracle/', import.meta.url);
-const CUMMINS_HTML = fs.readFileSync(new URL('cummins-jobs-page.html', FIX), 'utf8');
+const CUMMINS_HTML = fs.readFileSync(new URL('cummins-jobs-rendered.html', FIX), 'utf8');
+const CUMMINS_LIVE_SHELL = fs.readFileSync(new URL('cummins-jobs-live-shell.html', FIX), 'utf8');
 const REQ = JSON.parse(fs.readFileSync(new URL('requisition-2443207.json', FIX), 'utf8'));
 
 const ORACLE_HOST = 'fa-espx-saasfaprod1.fa.ocs.oraclecloud.com';
@@ -173,7 +174,7 @@ describe('Oracle HCM: extraction', () => {
   });
 });
 
-describe('Cummins regression (DirectEmployers .jobs page that links to Oracle HCM)', () => {
+describe('Cummins regression: browser-rendered .jobs markup (JSON-LD + Oracle links)', () => {
   it('extracts the posting from the page JSON-LD and the matching public Oracle requisition', async () => {
     const net = fakeNet(cumminsRoutes());
     __setHttpTestDoubles({ fetch: net });
@@ -234,6 +235,49 @@ describe('Cummins regression (DirectEmployers .jobs page that links to Oracle HC
     const ld = extractJsonLdJob(CUMMINS_HTML, CUMMINS_URL);
     expect(ld.department).toBeNull();
     expect(ld.raw.identifier).toBe('2443207');
+  });
+});
+
+describe('Cummins regression: the exact URL as a plain HTTP client receives it', () => {
+  it('runs the Oracle bridge and explains why it cannot match (JavaScript-only page shell)', async () => {
+    const net = fakeNet({ 'https://cummins.jobs/robots.txt': () => new Response(CUMMINS_ROBOTS), [CUMMINS_URL]: () => html(CUMMINS_LIVE_SHELL) });
+    __setHttpTestDoubles({ fetch: net });
+    const res = await api.post('/api/jobs/extract').send({ url: CUMMINS_URL });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('PASTE_REQUIRED');
+    expect(res.body.error.message).toMatch(/loaded by JavaScript in the browser/);
+    const steps = res.body.error.details.steps;
+    expect(steps.map((x) => `${x.step}:${x.status}`)).toEqual(['jsonld:not_found', 'html:weak', 'page_rendering:requires_javascript', 'oracle_bridge:not_found']);
+    expect(steps.find((x) => x.step === 'oracle_bridge').note).toMatch(/no Oracle HCM link or requisition ID/);
+    // The site's own <title> ("Jobs | Cummins") is not offered as the job title; only the URL the user gave is kept.
+    expect(res.body.error.details.partial).toEqual({ job_url: CUMMINS_URL });
+    // Nothing is looked up on Oracle without a link and requisition ID from the page — no hardcoded mapping.
+    expect(net.urls.some((u) => u.includes('oraclecloud.com'))).toBe(false);
+    expect(net.urls).toEqual(['https://cummins.jobs/robots.txt', CUMMINS_URL]);
+  });
+
+  it('bridges a plain HTML page (no JSON-LD) that shows an Oracle link and a labelled requisition ID', async () => {
+    const page = `<html><head><title>Careers</title></head><body><main><h1>Software Engineer</h1><p>ReqID: 2443207</p>
+      <a href="https://${ORACLE_HOST}/hcmUI/CandidateExperience/en/sites/CX_1/my-profile/sign-in">Already applied?</a></main></body></html>`;
+    const net = fakeNet({ 'https://careers.example.org/jobs/abc': () => html(page), [apiFor('CX_1')]: () => json(REQ) });
+    __setHttpTestDoubles({ fetch: net });
+    const res = await api.post('/api/jobs/extract').send({ url: 'https://careers.example.org/jobs/abc' });
+    expect(res.status).toBe(200);
+    const d = res.body.draft;
+    expect(d.raw_extraction.steps.map((x) => `${x.step}:${x.status}`)).toEqual(['jsonld:not_found', 'html:weak', 'ats_oracle_hcm:ok', 'ai_structuring:skipped']);
+    expect(d.description).toMatch(/Key Responsibilities:/);
+    expect(d.field_meta.workplace_type.source).toBe('oracle_hcm');
+    expect(d.field_meta.qualifications.source).toBe('oracle_hcm');
+    expect(JSON.stringify(res.body)).not.toMatch(/INTERNAL_ONLY_SENTINEL/);
+    expect(net.urls.some((u) => /sign-in/.test(u))).toBe(false); // the link only identifies the site; it is never opened
+  });
+
+  it('explains a bridge failure when the page links to Oracle but shows no requisition ID', async () => {
+    const page = `<html><body><h1>Software Engineer</h1><a href="https://${ORACLE_HOST}/hcmUI/CandidateExperience/en/sites/CX_1/my-profile/sign-in">x</a></body></html>`;
+    __setHttpTestDoubles({ fetch: fakeNet({ 'https://careers.example.org/jobs/def': () => html(page) }) });
+    const res = await api.post('/api/jobs/extract').send({ url: 'https://careers.example.org/jobs/def' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details.steps.find((x) => x.step === 'oracle_bridge').note).toMatch(/no requisition ID/);
   });
 });
 
