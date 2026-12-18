@@ -68,10 +68,10 @@ export default function SendStep({ jobId, onBack, onPeople, onDone }) {
         const res = await campaignsApi.start(jobId, { send_email_outreach_ids: [id], confirm_recipients: [d.to] });
         const s = res.sends?.find((x) => x.outreach_id === id);
         r[id] = s?.status === 'sent' ? { ...r[id], status: 'sent' } : { ...r[id], status: 'error', error: s?.error || 'Not sent' };
-        if (s?.code === 'DAILY_LIMIT_REACHED' || s?.code === 'GMAIL_NOT_CONNECTED') stop = true;
+        if (s?.code === 'DAILY_LIMIT_REACHED' || s?.code === 'GMAIL_NOT_CONNECTED' || s?.code === 'EMAIL_SENDING_DISABLED') stop = true;
       } catch (err) {
         r[id] = { ...r[id], status: 'error', error: err.message };
-        if (err.code === 'DAILY_LIMIT_REACHED') stop = true;
+        if (err.code === 'DAILY_LIMIT_REACHED' || err.code === 'EMAIL_SENDING_DISABLED') stop = true;
       }
       setResults({ ...r });
     }

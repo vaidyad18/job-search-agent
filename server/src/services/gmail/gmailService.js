@@ -6,6 +6,7 @@ import { encrypt, decrypt } from '../../utils/crypto.js';
 import { AppError } from '../../utils/errors.js';
 import { createPkce, buildAuthUrl, exchangeCode, refreshAccessToken, revokeToken, emailFromIdToken, GMAIL_SCOPES } from '../../integrations/google.js';
 import { logger } from '../../config/logger.js';
+import { emailSendingEnabled } from './sendingSwitch.js';
 
 const PROVIDER = 'google';
 const STATE_TTL_MIN = 10;
@@ -27,6 +28,7 @@ export const gmailService = {
       connected_at: token?.updated_at ?? null,
       sent_today: sentToday,
       daily_limit: settings.daily_send_limit,
+      sending_enabled: emailSendingEnabled(),
     };
   },
 

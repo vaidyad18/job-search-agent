@@ -67,6 +67,8 @@ export function remainingToday(gmail) {
 /** Whether the send button may be pressed, and why not. */
 export function sendBlocker({ gmail, count }) {
   if (!gmail?.connected) return 'Connect Gmail in Settings to send.';
+  // Older servers don't report it (undefined) — only an explicit false blocks.
+  if (gmail.sending_enabled === false) return 'Email sending is turned off on this server (EMAIL_SENDING=disabled).';
   if (!count) return 'Select at least one approved email.';
   const left = remainingToday(gmail);
   if (left === 0) return `Daily limit reached (${gmail.daily_limit}). Send tomorrow or change the limit in Settings.`;

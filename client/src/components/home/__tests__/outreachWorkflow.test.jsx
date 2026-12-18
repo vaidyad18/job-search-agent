@@ -124,6 +124,9 @@ describe('drafts and sending', () => {
     expect(sendBlocker({ gmail, count: 3 })).toMatch(/Only 2 more emails/);
     expect(sendBlocker({ gmail: { ...gmail, sent_today: 10 }, count: 1 })).toMatch(/Daily limit reached/);
     expect(sendBlocker({ gmail, count: 2 })).toBeNull();
+    // the server's EMAIL_SENDING switch (deployment testing) blocks sending; servers that don't report it don't block
+    expect(sendBlocker({ gmail: { ...gmail, sending_enabled: false }, count: 1 })).toMatch(/turned off on this server/);
+    expect(sendBlocker({ gmail: { ...gmail, sending_enabled: true }, count: 2 })).toBeNull();
   });
 
   it('step routing', () => {
