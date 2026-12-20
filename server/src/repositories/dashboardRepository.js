@@ -33,7 +33,8 @@ export const dashboardRepository = {
     const apps = () => db('applications as a').whereIn('a.job_id', jobIds());
 
     const [jobs, applications, applied, contacts, emailsSent, linkedinSent, replies, interviews, offers, followupsDue, recruitersContacted, pipelineRows, funnelRows] = await Promise.all([
-      n(inRange(db('jobs as j').whereIn('j.id', jobIds()), 'j.created_at').count({ n: '*' }).first()),
+      // Tracked jobs only: untracked Job Feed entries (inbox, dismissed) are not counted as pipeline jobs.
+      n(inRange(db('jobs as j').whereIn('j.id', jobIds()).whereExists(db('applications as ta').whereRaw('ta.job_id = j.id')), 'j.created_at').count({ n: '*' }).first()),
       n(inRange(apps(), 'a.created_at').count({ n: '*' }).first()),
       n(inRange(apps().whereNot('a.status', 'saved'), 'coalesce(a.applied_at, a.updated_at)').count({ n: '*' }).first()),
       jobFiltered
@@ -86,6 +87,8 @@ export const dashboardRepository = {
     const today = db.raw("date('now','localtime')");
     const rows = await db('jobs as j')
       .join('companies as c', 'c.id', 'j.company_id')
+      // Tracked jobs, plus any job with outreach (so no outreach is ever hidden); untracked Job Feed entries are not listed.
+      .where((w) => w.whereExists(db('applications as ta').whereRaw('ta.job_id = j.id')).orWhereExists(db('outreach as to2').whereRaw('to2.job_id = j.id')))
       .select(
         'j.id',
         'j.title',

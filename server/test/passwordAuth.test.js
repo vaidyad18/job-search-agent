@@ -1,18 +1,18 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, afterEach } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { hashPassword, parsePasswordHash, verifyPassword } from '../src/auth/password.js';
 import { createSessionStore } from '../src/auth/sessionStore.js';
 import { parseSessionSecret } from '../src/config/deployment.js';
 import { TEST_AUTH, TEST_HASH, TEST_PASSWORD, TEST_SESSION_SECRET, cookieFrom, signIn } from './authHelpers.js';
+import { startServer as startProcess, stopAllServers } from './serverProcess.js';
 
-const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const startServer = (env, opts) => startProcess({ CLIENT_ORIGIN: 'https://p.pages.dev', ...env }, opts);
+
 const LOCAL_ORIGIN = 'http://localhost:5173';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsa-auth-'));
 afterAll(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
@@ -193,14 +193,17 @@ describe('sign-in API', () => {
     const app = localAuthApp();
     const good = cookieFrom(await login(app), 'jsa_session');
     const value = good.split('=')[1];
-    for (const cookie of [null, 'jsa_session=', `jsa_session=${value.slice(0, -1)}A`, `jsa_session=${crypto.randomBytes(32).toString('base64url')}.${crypto.randomBytes(32).toString('base64url')}`, `other=${value}`, `__Host-jsa_session=${value}`]) {
+    // Change the first character: it carries 6 full bits, so the decoded value always changes. (Replacing the last
+    // character with a fixed letter was a no-op whenever it already was that letter, about 1 run in 16.)
+    const bad = `${value[0] === 'A' ? 'B' : 'A'}${value.slice(1)}`;
+    for (const cookie of [null, 'jsa_session=', `jsa_session=${bad}`, `jsa_session=${crypto.randomBytes(32).toString('base64url')}.${crypto.randomBytes(32).toString('base64url')}`, `other=${value}`, `__Host-jsa_session=${value}`]) {
       const r = request(app).get('/api/profile');
       if (cookie) r.set('Cookie', cookie);
       const res = await r;
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTH_REQUIRED');
     }
-    const tampered = await request(app).get('/api/profile').set('Cookie', `jsa_session=${value.slice(0, -1)}A`);
+    const tampered = await request(app).get('/api/profile').set('Cookie', `jsa_session=${bad}`);
     expect(tampered.headers['set-cookie'][0]).toMatch(/^jsa_session=; .*Max-Age=0/);
   });
 
@@ -317,28 +320,10 @@ describe('sign-in API', () => {
   });
 });
 
-/** Start the real server process; resolve with its exit code/output, or "listening". */
-function startServer(extraEnv, { waitMs = 8000 } = {}) {
-  return new Promise((resolve) => {
-    const env = { PATH: process.env.PATH, NODE_ENV: 'production', HOST: '127.0.0.1', DATABASE_FILE: ':memory:', TOKEN_ENCRYPTION_KEY: '0'.repeat(64), AI_PROVIDER: 'mock', BROWSER_RENDERING: 'off', LOG_LEVEL: 'info',
-      ALLOWED_HOSTS: '', CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '', PROXY_SHARED_SECRET: '', EMAIL_SENDING: '', APP_PASSWORD_HASH: '', SESSION_SECRET: '', SESSION_TTL_HOURS: '', CLIENT_ORIGIN: 'https://p.pages.dev', ...extraEnv };
-    const child = spawn(process.execPath, ['src/index.js'], { cwd: SERVER_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    const done = (r) => {
-      clearTimeout(t);
-      resolve({ ...r, child, get out() { return out; } });
-    };
-    child.stdout.on('data', (d) => {
-      out += d;
-      if (/API listening/.test(out)) done({ listening: true });
-    });
-    child.stderr.on('data', (d) => (out += d));
-    child.on('exit', (code) => done({ code }));
-    const t = setTimeout(() => done({ timeout: true }), waitMs);
-  });
-}
+// Real server processes (src/index.js); the per-test limit covers the helper's own readiness wait.
+describe('production startup with password sign-in', { timeout: 40_000 }, () => {
+  afterEach(stopAllServers);
 
-describe('production startup with password sign-in', () => {
   const proxy = crypto.randomBytes(32).toString('base64url');
   const base = { ALLOWED_HOSTS: 'q-r-s.trycloudflare.com', PROXY_SHARED_SECRET: proxy };
 
@@ -352,23 +337,22 @@ describe('production startup with password sign-in', () => {
       [{ ...base, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: proxy }, /different from PROXY_SHARED_SECRET/],
       [{ ...base, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET, SESSION_TTL_HOURS: '9999' }, /SESSION_TTL_HOURS/],
     ];
-    let port = 45110;
     for (const [env, msg] of cases) {
-      const r = await startServer({ PORT: String(port++), ...env });
-      expect(r.code, msg.source).toBe(1);
+      const r = await startServer(env);
+      expect(r.code, `${msg.source}\n${r.out}`).toBe(1);
       expect(r.out).toMatch(msg);
       for (const v of [TEST_HASH, TEST_SESSION_SECRET, proxy, 'hunter2-plaintext']) expect(r.out).not.toContain(v);
     }
-  }, 60000);
+  }, 90_000); // seven separate processes
 
   it('starts with full settings; logs contain no password, hash, secrets, cookies or tokens', async () => {
-    const r = await startServer({ PORT: '45120', ...base, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+    const r = await startServer({ ...base, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
     try {
-      expect(r.listening).toBe(true);
-      const url = 'http://127.0.0.1:45120';
+      expect(r.listening, r.out).toBe(true);
+      const url = r.url;
       const hdr = { Host: 'q-r-s.trycloudflare.com', 'X-Proxy-Auth': proxy, 'X-Requested-With': 'job-agent', Origin: 'https://p.pages.dev', 'Content-Type': 'application/json' };
       const wrong = await fetch(`${url}/api/auth/login`, { method: 'POST', headers: hdr, body: JSON.stringify({ password: 'definitely-wrong-pw' }) });
-      expect(wrong.status).toBe(401);
+      expect(wrong.status, JSON.stringify(await wrong.clone().json())).toBe(401);
       const ok = await fetch(`${url}/api/auth/login`, { method: 'POST', headers: hdr, body: JSON.stringify({ password: TEST_PASSWORD }) });
       expect(ok.status).toBe(200);
       const cookie = ok.headers.getSetCookie()[0].split(';')[0];
@@ -380,7 +364,7 @@ describe('production startup with password sign-in', () => {
       expect(r.out).toMatch(/Sign-in failed/);
       expect(r.out).toMatch(/Signed in/);
     } finally {
-      r.child.kill('SIGTERM');
+      await r.stop();
     }
-  }, 20000);
+  });
 });

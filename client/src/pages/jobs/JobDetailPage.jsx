@@ -10,6 +10,7 @@ import ApplicationEditor from '../../components/shared/ApplicationEditor.jsx';
 import { ApplicationStatusBadge } from '../../components/shared/StatusBadge.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { jobsApi } from '../../api/jobs.js';
+import { jobFeedApi } from '../../api/jobFeed.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, optionLabel } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
@@ -85,7 +86,9 @@ export default function JobDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const state = useAsync(async () => {
-    const [job, application] = await Promise.all([jobsApi.get(jobId), jobsApi.application(jobId)]);
+    const job = await jobsApi.get(jobId);
+    // A Job Feed entry that is not tracked yet has no application.
+    const application = job.application_id != null ? await jobsApi.application(jobId) : null;
     return { job, application };
   }, [jobId]);
   const [editing, setEditing] = useState(null);
@@ -104,6 +107,20 @@ export default function JobDetailPage() {
       toast.error(err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  const [tracking, setTracking] = useState(false);
+  async function startTracking() {
+    setTracking(true);
+    try {
+      const job = await jobFeedApi.track(jobId);
+      state.setData({ job, application: await jobsApi.application(jobId) });
+      toast.success('Now tracking this job');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setTracking(false);
     }
   }
 
@@ -140,7 +157,7 @@ export default function JobDetailPage() {
               <Link to={`/companies/${job.company_id}`} className="font-medium text-zinc-700 hover:underline dark:text-zinc-300">
                 {job.company_name}
               </Link>
-              <ApplicationStatusBadge status={application.status} />
+              {application && <ApplicationStatusBadge status={application.status} />}
             </div>
           </PageHeader>
 
@@ -254,11 +271,20 @@ export default function JobDetailPage() {
             <Card className="h-fit">
               <CardHeader title="Application" />
               <div className="p-5">
-                <ApplicationEditor
-                  key={application.updated_at}
-                  application={application}
-                  onChange={(a) => state.setData((d) => ({ ...d, application: a }))}
-                />
+                {application ? (
+                  <ApplicationEditor
+                    key={application.updated_at}
+                    application={application}
+                    onChange={(a) => state.setData((d) => ({ ...d, application: a }))}
+                  />
+                ) : (
+                  <div className="space-y-3 text-sm">
+                    <p className="text-zinc-600 dark:text-zinc-400">This job is in your Job Feed but not tracked yet.</p>
+                    <Button onClick={startTracking} loading={tracking}>
+                      Start tracking
+                    </Button>
+                  </div>
+                )}
               </div>
             </Card>
           </div>

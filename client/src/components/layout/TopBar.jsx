@@ -103,15 +103,17 @@ export default function TopBar({ onOpenPanel }) {
               key={to}
               to={to}
               end={end}
+              title={label}
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors',
+                  'flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors sm:px-3.5',
                   isActive ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 )
               }
             >
               <Icon className="size-4" />
-              {label}
+              {/* Icons only on narrow phones (three pills + settings must fit); the label stays for screen readers. */}
+              <span className="max-sm:sr-only">{label}</span>
             </NavLink>
           ))}
         </nav>

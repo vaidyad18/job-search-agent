@@ -15,6 +15,8 @@ export const CLAIM_STATUSES = ['supported', 'unsupported', 'dismissed'];
 export const EXPERIENCE_TYPES = ['work', 'internship'];
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship', 'temporary', 'other'];
 export const WORKPLACE_TYPES = ['onsite', 'hybrid', 'remote'];
+/** Job Feed state: new (inbox), saved, dismissed. A job with an application (tracked) is always "saved". */
+export const FEED_STATUSES = ['new', 'saved', 'dismissed'];
 export const CONTACT_EMAIL_STATUSES = ['verified_public', 'public_unverified', 'inferred', 'user_confirmed', 'none'];
 export const SENDABLE_EMAIL_STATUSES = ['verified_public', 'user_confirmed'];
 export const SENIORITY_LEVELS = ['intern', 'entry', 'mid', 'senior', 'staff', 'principal', 'lead', 'manager', 'director'];

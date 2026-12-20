@@ -3,6 +3,8 @@ import AppLayout from './components/layout/AppLayout.jsx';
 import { panelUrl } from './components/layout/navigation.js';
 import HomePage from './pages/HomePage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
+import JobFeedPage from './pages/JobFeedPage.jsx';
+import JobDiscoveryPage from './pages/JobDiscoveryPage.jsx';
 import JobsPage from './pages/jobs/JobsPage.jsx';
 import AddJobPage from './pages/jobs/AddJobPage.jsx';
 import JobDetailPage from './pages/jobs/JobDetailPage.jsx';
@@ -34,6 +36,9 @@ export default function App() {
         {/* Primary pages */}
         <Route index element={<HomePage />} />
         <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="feed" element={<JobFeedPage />} />
+        <Route path="feed/new" element={<AddJobPage target="feed" />} />
+        <Route path="feed/discovery" element={<JobDiscoveryPage />} />
         <Route path="settings" element={<PanelRedirect panel="settings" />} />
         <Route path="profile" element={<PanelRedirect panel="profile" />} />
 

@@ -6,6 +6,8 @@ import { Badge, Button, Card, CardHeader, Field } from '../../components/ui/inde
 import JobForm, { jobToForm, formToJob, JOB_FIELDS } from '../../components/shared/JobForm.jsx';
 import { fieldErrors } from '../../components/shared/FormFields.jsx';
 import { jobsApi } from '../../api/jobs.js';
+import { jobFeedApi } from '../../api/jobFeed.js';
+import { duplicateMessage } from '../../lib/jobFeed.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, optionLabel } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
@@ -70,7 +72,17 @@ function ExtractedSummary({ d }) {
   );
 }
 
-export default function AddJobPage() {
+/**
+ * Where a reviewed job goes. "tracked" (default, the existing Add job flow): saved with its application and opened on
+ * the job page. "feed": added to the Job Feed inbox (no application) and opened in the feed.
+ */
+const TARGETS = {
+  tracked: { create: (data) => jobsApi.create(data), urlFor: (id) => `/jobs/${id}`, saved: 'Job saved', duplicate: () => 'This job is already saved' },
+  feed: { create: (data) => jobFeedApi.add(data), urlFor: (id) => `/feed?job=${id}`, saved: 'Added to your job feed', duplicate: (details) => duplicateMessage(details) },
+};
+
+export default function AddJobPage({ target = 'tracked' }) {
+  const dest = TARGETS[target] || TARGETS.tracked;
   const toast = useToast();
   const navigate = useNavigate();
   const [mode, setMode] = useState('url'); // 'url' (URL only) | 'manual' (company + role, optional URL / location / JD)
@@ -132,13 +144,13 @@ export default function AddJobPage() {
     setBusy('save');
     setErrors({});
     try {
-      const job = await jobsApi.create(basicJobPayload(inputs));
-      toast.success('Job saved — add the job description any time from the job page');
-      navigate(`/jobs/${job.id}`);
+      const job = await dest.create(basicJobPayload(inputs));
+      toast.success(target === 'feed' ? `${dest.saved} — add the job description any time from its details` : 'Job saved — add the job description any time from the job page');
+      navigate(dest.urlFor(job.id));
     } catch (err) {
       if (err.code === 'DUPLICATE_JOB') {
-        toast.error('This job is already saved');
-        navigate(`/jobs/${err.details.job_id}`);
+        toast.error(dest.duplicate(err.details));
+        navigate(dest.urlFor(err.details.job_id));
         return;
       }
       toast.error(err.message);
@@ -178,15 +190,15 @@ export default function AddJobPage() {
     setBusy('save');
     setErrors({});
     try {
-      const job = await jobsApi.create(
+      const job = await dest.create(
         extractedJobPayload({ fields: formToJob(form), draft: result.draft, company: inputs.company, title: inputs.title, fetched, meta, description: inputs.description })
       );
-      toast.success('Job saved');
-      navigate(`/jobs/${job.id}`);
+      toast.success(dest.saved);
+      navigate(dest.urlFor(job.id));
     } catch (err) {
       if (err.code === 'DUPLICATE_JOB') {
-        toast.error('This job is already saved');
-        navigate(`/jobs/${err.details.job_id}`);
+        toast.error(dest.duplicate(err.details));
+        navigate(dest.urlFor(err.details.job_id));
         return;
       }
       setErrors(fieldErrors(err));
@@ -216,7 +228,7 @@ export default function AddJobPage() {
         </Card>
         {result.existing_job_id && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-            This job is already saved. <Link to={`/jobs/${result.existing_job_id}`} className="font-medium underline">Open it</Link>
+            This job is already saved. <Link to={dest.urlFor(result.existing_job_id)} className="font-medium underline">Open it</Link>
           </div>
         )}
         {result.warnings.filter((w) => !/Company name/.test(w)).map((w, i) => (
@@ -255,7 +267,10 @@ export default function AddJobPage() {
   if (mode === 'url') {
     return (
       <>
-        <PageHeader title="Add job" description="Paste the job posting URL. Company, role, the full description and all details are extracted automatically." />
+        <PageHeader
+          title={target === 'feed' ? 'Add job to your feed' : 'Add job'}
+          description="Paste the job posting URL. Company, role, the full description and all details are extracted automatically — you can review and correct them before saving."
+        />
         <Card className="max-w-3xl">
           <form onSubmit={extractFromUrl} className="space-y-4 p-5">
             <Field label="Job posting URL" hint="Greenhouse, Lever, Ashby, Oracle Cloud HCM and most company career pages. LinkedIn, Naukri and Indeed don't allow automated access — use paste instead.">
@@ -278,7 +293,7 @@ export default function AddJobPage() {
 
   return (
     <>
-      <PageHeader title="Add job" description="Company and role are enough to save a job and look for referrals. Paste the full description (now or later) to extract skills, experience and requirements." />
+      <PageHeader title={target === 'feed' ? 'Add job to your feed' : 'Add job'} description="Company and role are enough to save a job and look for referrals. Paste the full description (now or later) to extract skills, experience and requirements." />
       <Card className="max-w-3xl">
         <BasicDetailsForm inputs={inputs} onField={set} onSubmit={extract} onFetch={fetchFromUrl} onUseUrl={() => setMode('url')} busy={busy} notice={notice} failed={!!urlError} />
       </Card>

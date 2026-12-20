@@ -1,16 +1,15 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import crypto from 'node:crypto';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { TEST_AUTH, TEST_HASH, TEST_PASSWORD, TEST_SESSION_SECRET, PAGES_ORIGIN } from './authHelpers.js';
 import { createAccessVerifier } from '../src/middleware/cloudflareAccess.js';
 import { parseAccessConfig, parseAllowedHosts, accessRequired } from '../src/config/deployment.js';
 import { TEAM, ISSUER, AUD, OTHER_AUD, makeKey, sign, fakeCerts, at } from './accessHelpers.js';
+import { startServer as startProcess, stopAllServers, freePort } from './serverProcess.js';
 
-const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const startServer = (env, opts) => startProcess({ CLIENT_ORIGIN: PAGES_ORIGIN, ...env }, opts);
+
 const K1 = makeKey('key-1');
 const K2 = makeKey('key-2');
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -227,68 +226,51 @@ describe('local development (no Access configured)', () => {
   });
 });
 
-/** Start the real server process with the given environment; resolve with its exit code/output, or "listening". */
-function startServer(extraEnv, { waitMs = 8000 } = {}) {
-  return new Promise((resolve) => {
-    const env = { PATH: process.env.PATH, NODE_ENV: 'production', HOST: '127.0.0.1', DATABASE_FILE: ':memory:', TOKEN_ENCRYPTION_KEY: '0'.repeat(64), AI_PROVIDER: 'mock', BROWSER_RENDERING: 'off', LOG_LEVEL: 'info',
-      // Explicit blanks override any .env on the machine (existing env vars win; blank = unset).
-      ALLOWED_HOSTS: '', CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '', PROXY_SHARED_SECRET: '', EMAIL_SENDING: '', APP_PASSWORD_HASH: '', SESSION_SECRET: '', SESSION_TTL_HOURS: '', CLIENT_ORIGIN: PAGES_ORIGIN, ...extraEnv };
-    const child = spawn(process.execPath, ['src/index.js'], { cwd: SERVER_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    const done = (r) => {
-      clearTimeout(t);
-      resolve({ ...r, out, child });
-    };
-    child.stdout.on('data', (d) => {
-      out += d;
-      if (/API listening/.test(out)) done({ listening: true });
-    });
-    child.stderr.on('data', (d) => (out += d));
-    child.on('exit', (code) => done({ code }));
-    const t = setTimeout(() => done({ timeout: true }), waitMs);
-  });
-}
+// Each test starts real server processes (src/index.js); the per-test limit covers the helper's own readiness wait.
+describe('production startup fails closed', { timeout: 40_000 }, () => {
+  afterEach(stopAllServers);
 
-describe('production startup fails closed', () => {
   it('exits without sign-in settings, and without a proxy credential', async () => {
-    const r = await startServer({ PORT: '45101' });
-    expect(r.code).toBe(1);
+    const r = await startServer({});
+    expect(r.code, r.out).toBe(1);
     expect(r.out).toMatch(/NODE_ENV=production requires sign-in/);
-    const noProxy = await startServer({ PORT: '45101', APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
-    expect(noProxy.code).toBe(1);
+    const noProxy = await startServer({ APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+    expect(noProxy.code, noProxy.out).toBe(1);
     expect(noProxy.out).toMatch(/NODE_ENV=production requires a proxy credential/);
   });
 
   it('exits when a public host is allowed without authentication, even in development', async () => {
-    const r = await startServer({ NODE_ENV: 'development', PORT: '45102', ALLOWED_HOSTS: 'api.example.com' });
-    expect(r.code).toBe(1);
+    const r = await startServer({ NODE_ENV: 'development', ALLOWED_HOSTS: 'api.example.com' });
+    expect(r.code, r.out).toBe(1);
     expect(r.out).toMatch(/ALLOWED_HOSTS \(the API is reachable beyond localhost\) requires sign-in/);
   });
 
   it('exits with only half of the Access settings, or a non-Cloudflare team domain', async () => {
-    expect((await startServer({ PORT: '45103', CF_ACCESS_TEAM_DOMAIN: TEAM })).code).toBe(1);
-    expect((await startServer({ PORT: '45104', CF_ACCESS_TEAM_DOMAIN: 'evil.example.com', CF_ACCESS_AUD: AUD })).code).toBe(1);
+    for (const env of [{ CF_ACCESS_TEAM_DOMAIN: TEAM }, { CF_ACCESS_TEAM_DOMAIN: 'evil.example.com', CF_ACCESS_AUD: AUD }]) {
+      const r = await startServer(env);
+      expect(r.code, r.out).toBe(1);
+    }
   });
 
   it('Quick Tunnel mode: exits with a weak secret; starts with a strong one, refuses requests without it, sending off by default', async () => {
-    const weak = await startServer({ PORT: '45106', ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: 'password123' });
-    expect(weak.code).toBe(1);
+    const weak = await startServer({ ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: 'password123' });
+    expect(weak.code, weak.out).toBe(1);
     expect(weak.out).toMatch(/PROXY_SHARED_SECRET must be at least 32 random bytes/);
     expect(weak.out).not.toContain('password123');
     const secret = crypto.randomBytes(32).toString('base64url');
-    const r = await startServer({ PORT: '45107', ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: secret, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+    const r = await startServer({ ALLOWED_HOSTS: 'quiet-river-1234.trycloudflare.com', PROXY_SHARED_SECRET: secret, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
     try {
-      expect(r.listening).toBe(true);
+      expect(r.listening, r.out).toBe(true);
       expect(r.out).not.toContain(secret);
       expect(r.out).not.toContain(TEST_HASH);
       expect(r.out).not.toContain(TEST_SESSION_SECRET);
-      const none = await fetch('http://127.0.0.1:45107/api/health');
+      const none = await fetch(`${r.url}/api/health`);
       expect(none.status).toBe(401);
       expect((await none.json()).error.code).toBe('PROXY_AUTH_REQUIRED');
-      const noSession = await fetch('http://127.0.0.1:45107/api/gmail/status', { headers: { 'X-Proxy-Auth': secret } });
+      const noSession = await fetch(`${r.url}/api/gmail/status`, { headers: { 'X-Proxy-Auth': secret } });
       expect(noSession.status).toBe(401);
       expect((await noSession.json()).error.code).toBe('AUTH_REQUIRED');
-      const login = await fetch('http://127.0.0.1:45107/api/auth/login', {
+      const login = await fetch(`${r.url}/api/auth/login`, {
         method: 'POST',
         headers: { 'X-Proxy-Auth': secret, 'X-Requested-With': 'job-agent', Origin: PAGES_ORIGIN, 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: TEST_PASSWORD }),
@@ -296,23 +278,38 @@ describe('production startup fails closed', () => {
       expect(login.status).toBe(200);
       const cookie = login.headers.getSetCookie()[0];
       expect(cookie).toMatch(/^__Host-jsa_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800/);
-      const ok = await fetch('http://127.0.0.1:45107/api/gmail/status', { headers: { 'X-Proxy-Auth': secret, Cookie: cookie.split(';')[0] } });
+      const ok = await fetch(`${r.url}/api/gmail/status`, { headers: { 'X-Proxy-Auth': secret, Cookie: cookie.split(';')[0] } });
       expect(ok.status).toBe(200);
       expect((await ok.json()).sending_enabled).toBe(false); // production default until EMAIL_SENDING=enabled
     } finally {
-      r.child.kill('SIGTERM');
+      await r.stop();
     }
-  }, 20000);
+  });
 
   it('starts with full settings and still refuses unauthenticated requests', async () => {
-    const r = await startServer({ PORT: '45105', ALLOWED_HOSTS: 'api.example.com', CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+    const r = await startServer({ ALLOWED_HOSTS: 'api.example.com', CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
     try {
-      expect(r.listening).toBe(true);
-      const res = await fetch('http://127.0.0.1:45105/api/health');
+      expect(r.listening, r.out).toBe(true);
+      const res = await fetch(`${r.url}/api/health`);
       expect(res.status).toBe(401);
       expect((await res.json()).error.code).toBe('ACCESS_REQUIRED');
     } finally {
-      r.child.kill('SIGTERM');
+      await r.stop();
     }
-  }, 15000);
+  });
+
+  it('exits with an error, instead of reporting "listening", when its port is already in use', async () => {
+    const net = await import('node:net');
+    const port = await freePort();
+    const holder = net.createServer();
+    await new Promise((res) => holder.listen(port, '127.0.0.1', res));
+    try {
+      const r = await startServer({ PORT: String(port), ALLOWED_HOSTS: 'api.example.com', CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: AUD, APP_PASSWORD_HASH: TEST_HASH, SESSION_SECRET: TEST_SESSION_SECRET });
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toMatch(/could not listen.*EADDRINUSE/);
+      expect(r.out).not.toMatch(/API listening/);
+    } finally {
+      await new Promise((res) => holder.close(res));
+    }
+  });
 });

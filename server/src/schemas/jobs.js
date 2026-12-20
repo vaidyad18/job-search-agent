@@ -66,6 +66,8 @@ export const jobListQuery = z.object({
   search: optStr(200),
   status: z.enum(APPLICATION_STATUSES).optional(),
   company_id: z.coerce.number().int().positive().optional(),
+  // "true": only tracked jobs (with an application), i.e. not untracked Job Feed entries.
+  tracked: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
 });
 
 export const companyUpdateSchema = z.object({

@@ -46,7 +46,7 @@ export async function assertPublicUrl(raw) {
 async function pinnedFetch(url, opts, address) {
   let r;
   try {
-    r = await pinnedRequest(url, { address, method: opts.method || 'GET', headers: opts.headers, body: opts.body, signal: opts.signal, maxBytes: MAX_BYTES });
+    r = await pinnedRequest(url, { address, method: opts.method || 'GET', headers: opts.headers, body: opts.body, signal: opts.signal, maxBytes: opts.maxBytes || MAX_BYTES });
   } catch (err) {
     if (err.reason === 'too_large') throw new AppError(422, 'Page is too large to process', { code: 'FETCH_FAILED' });
     throw err;
@@ -134,11 +134,11 @@ async function robotsAllows(url) {
   return robotsCache.get(origin).isAllowed(url.href, USER_AGENT) !== false;
 }
 
-async function readLimited(res) {
+async function readLimited(res, maxBytes = MAX_BYTES) {
   const len = Number(res.headers.get('content-length') || 0);
-  if (len > MAX_BYTES) throw new AppError(422, 'Page is too large to process', { code: 'FETCH_FAILED' });
+  if (len > maxBytes) throw new AppError(422, 'Page is too large to process', { code: 'FETCH_FAILED' });
   const text = await res.text();
-  return text.length > MAX_BYTES ? text.slice(0, MAX_BYTES) : text;
+  return text.length > maxBytes ? text.slice(0, maxBytes) : text;
 }
 
 /** Fetch a public web page, honouring robots.txt. Returns { url, status, contentType, body }. */
@@ -175,19 +175,40 @@ export async function fetchPage(raw, { checkRobots = true, timeoutMs = 15000 } =
   return { url: finalUrl.href, status: res.status, contentType: res.headers.get('content-type') || '', body: await readLimited(res) };
 }
 
-/** GET a public JSON API (official endpoints such as ATS job-board APIs). Returns null on 404. */
-export async function fetchJson(raw, { timeoutMs = 15000, headers = {} } = {}) {
+/**
+ * GET a public JSON API (official endpoints such as ATS job-board APIs). Returns null on 404.
+ * `allowedHosts`: if given, the URL and every redirect target must be one of these exact hostnames (fixed platform
+ * API hosts), checked before anything is sent there. `maxBytes`: response size limit (default 3 MB). `signal`: abort
+ * the request early (e.g. a background task's timeout), in addition to `timeoutMs`.
+ */
+export async function fetchJson(raw, { timeoutMs = 15000, headers = {}, allowedHosts, maxBytes = MAX_BYTES, signal } = {}) {
   const url = parseHttpUrl(raw);
+  const hostAllowed = (u) => !allowedHosts || allowedHosts.includes(u.hostname.toLowerCase());
+  if (!hostAllowed(url) || (allowedHosts && url.protocol !== 'https:')) throw new AppError(400, `Requests to ${url.hostname} are not allowed here`, { code: 'INVALID_URL' });
   let res;
   try {
-    ({ res } = await guardedFetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeoutMs) }));
+    ({ res } = await guardedFetch(
+      url,
+      { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers }, signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs), maxBytes },
+      {
+        onHop: async (next) => {
+          if (!hostAllowed(next) || (allowedHosts && next.protocol !== 'https:')) throw new AppError(400, `Redirect to ${next.hostname} is not allowed`, { code: 'INVALID_URL' });
+        },
+      }
+    ));
   } catch (err) {
     if (err instanceof AppError) throw err;
-    throw new AppError(422, `Could not reach ${url.hostname}: ${err.message}`, { code: 'FETCH_FAILED' });
+    throw new AppError(422, `Could not reach ${url.hostname}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`, { code: 'FETCH_FAILED' });
   }
   if (res.status === 404) return null;
   if (!res.ok) throw new AppError(422, `${url.hostname} returned HTTP ${res.status}`, { code: 'FETCH_FAILED', details: { status: res.status } });
-  return JSON.parse(await readLimited(res));
+  const text = await readLimited(res, maxBytes);
+  try {
+    return JSON.parse(text);
+  } catch {
+    // An upstream failure, not a problem with the client's request: 502 Bad Gateway.
+    throw new AppError(502, `${url.hostname} returned a response that is not valid JSON`, { code: 'FETCH_FAILED' });
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, env.isTest ? 0 : ms));

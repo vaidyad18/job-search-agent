@@ -26,7 +26,9 @@ export const settingsUpdateSchema = z
 
 export const settingsService = {
   async get() {
-    return { ...SETTINGS_DEFAULTS, ...(await settingsRepository.getAll()) };
+    // Only the keys this endpoint owns: other features keep their own entries in user_settings (e.g. job_discovery).
+    const stored = await settingsRepository.getAll();
+    return Object.fromEntries(Object.keys(SETTINGS_DEFAULTS).map((k) => [k, Object.hasOwn(stored, k) ? stored[k] : SETTINGS_DEFAULTS[k]]));
   },
   async update(patch) {
     await settingsRepository.setMany(patch);

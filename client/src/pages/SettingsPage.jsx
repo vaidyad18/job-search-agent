@@ -7,6 +7,8 @@ import { useToast } from '../context/ToastContext.jsx';
 import { systemApi } from '../api/system.js';
 import GmailCard from '../components/shared/GmailCard.jsx';
 import AiProviderCard from '../components/shared/AiProviderCard.jsx';
+import BackgroundTasksCard from '../components/shared/BackgroundTasksCard.jsx';
+import DiscoveryPreferencesCard from '../components/discovery/DiscoveryPreferencesCard.jsx';
 
 function StatusRow({ label, ok, detail }) {
   return (
@@ -135,6 +137,8 @@ export default function SettingsPage() {
         </Card>
         <AiProviderCard />
         <GmailCard />
+        <DiscoveryPreferencesCard />
+        <BackgroundTasksCard />
         <Card>
           <CardHeader title="Integrations" description="Configured through the .env file. Secret values are never shown here." />
           <div className="divide-y divide-zinc-200 px-5 dark:divide-zinc-800">

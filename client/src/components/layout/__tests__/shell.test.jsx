@@ -16,23 +16,24 @@ beforeAll(() => {
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, ' ').trim();
 const render = (el, path = '/') => renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>{el}</MemoryRouter>);
 
-describe('app shell: two primary pages', () => {
-  it('has exactly Home and Dashboard in the primary navigation', () => {
+describe('app shell: primary pages', () => {
+  it('has exactly Home, Job Feed and Dashboard in the primary navigation', () => {
     expect(PRIMARY_NAV.map((n) => [n.label, n.to])).toEqual([
       ['Home', '/'],
+      ['Job Feed', '/feed'],
       ['Dashboard', '/dashboard'],
     ]);
   });
 
-  it('renders the top bar with only those two links plus a settings menu button', () => {
+  it('renders the top bar with only those links plus a settings menu button', () => {
     const html = render(
       <ThemeProvider>
         <TopBar onOpenPanel={() => {}} />
       </ThemeProvider>
     );
     const navHtml = html.match(/<nav[^>]*aria-label="Primary"[^>]*>([\s\S]*?)<\/nav>/)[1];
-    expect((navHtml.match(/<a\b/g) || []).length).toBe(2);
-    expect(text(navHtml)).toBe('Home Dashboard');
+    expect((navHtml.match(/<a\b/g) || []).length).toBe(3);
+    expect(text(navHtml)).toBe('Home Job Feed Dashboard');
     expect(html).toContain('aria-label="Settings menu"');
     for (const removed of ['Find Jobs', 'Contacts', 'Email Outreach', 'Follow-ups', 'My Profile']) expect(text(html)).not.toContain(removed);
   });

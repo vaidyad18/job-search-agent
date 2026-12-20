@@ -9,6 +9,7 @@ import SendStep from '../components/home/SendStep.jsx';
 import { Skeleton } from '../components/ui/index.jsx';
 import { formToJob, jobToForm } from '../components/shared/JobForm.jsx';
 import { jobsApi } from '../api/jobs.js';
+import { jobFeedApi } from '../api/jobFeed.js';
 import { basicJobPayload, extractedJobPayload, failureFromError } from '../lib/addJobFlow.js';
 import { normalizeJobUrl } from '../lib/homeFlow.js';
 import { flowStepFor, jobStepOrDefault } from '../lib/outreachFlow.js';
@@ -144,6 +145,7 @@ export default function HomePage() {
     setSaveError(null);
     try {
       let id = flow.result?.existing_job_id ?? null;
+      let existing = !!id;
       if (!id) {
         const payload = flow.result ? confirmedJobPayload(flow.result.draft, { company, title }) : basicJobPayload({ company, title, url: flow.url, location: typedLocation });
         try {
@@ -151,8 +153,11 @@ export default function HomePage() {
         } catch (err) {
           if (err.code !== 'DUPLICATE_JOB' || !err.details?.job_id) throw err;
           id = err.details.job_id;
+          existing = true;
         }
       }
+      // An existing job may be an untracked Job Feed entry: working on it here moves it into the tracker (no-op if tracked).
+      if (existing) await jobFeedApi.track(id);
       setFlow(null);
       setJob(null);
       navigate(`/?job=${id}`, { state: { discover: true } });

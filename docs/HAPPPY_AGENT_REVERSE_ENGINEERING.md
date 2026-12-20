@@ -318,6 +318,10 @@ The sequence is adjusted to this codebase. Much of the suggested M3–M8 already
 - **Acceptance:** green test run, one real send verified, documentation updated.
 
 ### M2: Job discovery and normalisation
+
+> **Status (2026-12-19): Job Feed implemented; automated discovery not yet.** `jobs.feed_status` (new | saved | dismissed; migration `20261219000011_job_feed.js`) on the existing jobs table, `/api/job-feed` (list with search, filters, sort and pagination; add; save, unsave, dismiss, restore and track) and a Job Feed page in the main navigation. Jobs come in only through "Add job" (URL extraction or manual entry). "Date discovered" is `created_at`. Still to build from this plan: the company watchlist (`job_sources`), the Greenhouse, Lever and Ashby list adapters, `posted_at`, and scheduled polling through the M3 runner.
+>
+> **Status (2026-12-20): automated discovery implemented (delivered as milestone "M4 Automated Job Discovery").** Migration `20261220000012_job_discovery.js` adds `job_sources` (followed boards: platform, board identifier, region, company name, enabled, health), `job_source_runs` (per-source run history) and `job_source_postings` (posting ↔ job link with `posted_at`, first and last seen, content hash and match reasons). The jobs table is unchanged: discovered jobs are ordinary Job Feed jobs with `feed_status` "new". The adapters gained `listJobs` (official public board APIs; fixed API hosts only). `discover_jobs` runs hourly on the M3 runner and checks due sources. Preferences are stored in `user_settings` under `job_discovery`; scheduled discovery is opt-in (off by default), and manual runs work either way. The API is `/api/job-discovery` and the page is `/feed/discovery`. This differs from the plan above: there is no `company_id` on sources, and `posted_at`, first-seen and last-seen are stored per posting rather than on jobs.
 - **Objective:** find fresh, relevant jobs without scraping.
 - **Features:**
   - company watchlist (name plus ATS board slug)
@@ -334,6 +338,8 @@ The sequence is adjusted to this codebase. Much of the suggested M3–M8 already
 
 ### M3: Local job runner (scheduling foundation)
 Moved earlier because follow-ups and discovery depend on it.
+
+> **Status (2026-12-19): foundation implemented.** `tasks` and `task_runs` tables (migration `20261219000010_tasks.js`), an in-process runner in `server/src/tasks/` (atomic claim, lease plus heartbeat, recovery of expired leases, bounded retries with exponential backoff, recurring tasks with one catch-up run), `/api/tasks` and a "Background tasks" card in Settings. The task types so far are `ai_health_check`, `cleanup_oauth_states` and `cleanup_task_history`. `poll_job_sources` and `draft_due_followups` are not built yet: they belong to M2 and M8, and any draft task must keep the existing approval and duplicate rules. The code lives in `server/src/tasks/`, not `server/src/jobs/`, because "jobs" already means job postings here.
 - **Objective:** reliable background work with no external service.
 - **Features:**
   - `tasks` table plus in-process runner (single concurrency, lease or lock, retries with backoff, catch-up after downtime)

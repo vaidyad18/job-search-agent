@@ -1,8 +1,9 @@
-import { Home, LayoutDashboard } from 'lucide-react';
+import { Home, LayoutDashboard, Rss } from 'lucide-react';
 
-/** The only two primary destinations. Everything else is reached from them (or from the settings menu). */
+/** The primary destinations. Everything else is reached from them (or from the settings menu). */
 export const PRIMARY_NAV = [
   { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/feed', label: 'Job Feed', icon: Rss },
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
 ];
 

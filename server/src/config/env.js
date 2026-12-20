@@ -16,7 +16,7 @@ for (const p of [path.join(REPO_ROOT, '.env'), path.join(SERVER_ROOT, '.env')]) 
 
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
 // An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
-const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING', 'APP_PASSWORD_HASH', 'SESSION_SECRET', 'SESSION_TTL_HOURS'];
+const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING', 'APP_PASSWORD_HASH', 'SESSION_SECRET', 'SESSION_TTL_HOURS', 'TASK_RUNNER', 'TASK_POLL_INTERVAL_MS'];
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -82,6 +82,9 @@ const schema = z.object({
   APP_PASSWORD_HASH: optional,
   SESSION_SECRET: optional,
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  // Background task runner (src/tasks). "off" stops it from starting with the server; tasks stay queued.
+  TASK_RUNNER: z.enum(['on', 'off']).default('on'),
+  TASK_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(300_000).default(5_000),
   // Real email sending through Gmail. Default: enabled locally, DISABLED in production until set to "enabled".
   EMAIL_SENDING: z.enum(['enabled', 'disabled']).optional(),
 });

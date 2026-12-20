@@ -47,16 +47,26 @@ export const jobService = {
     return { ...result, existing_job_id: dup?.id ?? null };
   },
 
-  /** Save a reviewed job: upsert company, create job and its application (status "saved") atomically. */
-  async create(input) {
+  /**
+   * Save a reviewed job: upsert company and create the job atomically.
+   * `track` (default, the existing "Add job" flow): also create its application (status "saved"), feed_status "saved".
+   * `track: false` (Job Feed): the job lands in the feed inbox (feed_status "new") with no application.
+   */
+  async create(input, { track = true } = {}) {
     const dup = await findDuplicate(input);
-    if (dup) throw conflict('This job is already saved', { code: 'DUPLICATE_JOB', details: { job_id: dup.id } });
+    if (dup) {
+      const existing = await jobRepository.findById(dup.id);
+      throw conflict('This job is already saved', { code: 'DUPLICATE_JOB', details: { job_id: dup.id, feed_status: existing?.feed_status ?? null, tracked: existing?.application_id != null } });
+    }
     const { company: companyInput, ...rawFields } = input;
     const fields = withTitleClassifications(rawFields);
     const jobId = await getDb().transaction(async (trx) => {
       const { company } = await companyService.upsert(companyInput, trx);
-      const id = await jobRepository.create({ ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url) }, trx);
-      await applicationRepository.create(id, trx);
+      const id = await jobRepository.create(
+        { ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url), feed_status: track ? 'saved' : 'new' },
+        trx
+      );
+      if (track) await applicationRepository.create(id, trx);
       return id;
     });
     // Cheap, offline domain resolution (job URL / JD mentions) so email discovery has a domain to work with.
