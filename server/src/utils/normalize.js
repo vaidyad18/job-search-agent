@@ -29,6 +29,24 @@ export function normalizeUrl(raw, { keepQuery = false } = {}) {
   }
 }
 
+/**
+ * Query parameters that identify one posting on a shared careers page, e.g. a Greenhouse board embedded on
+ * https://stripe.com/jobs/search?gh_jid=123. They are kept in the job's canonical URL; everything else in the query
+ * (utm_*, gh_src, lever-source…) is tracking and still dropped.
+ */
+const JOB_ID_PARAMS = new Set(['gh_jid', 'ashby_jid', 'jobid', 'job_id', 'jid', 'jk']);
+
+/** Canonical job URL for duplicate detection: normalizeUrl plus any job-identifying query parameters (sorted). */
+export function normalizeJobUrl(raw) {
+  const base = normalizeUrl(raw);
+  if (!base) return null;
+  const u = new URL(String(raw).trim());
+  const kept = [...u.searchParams].filter(([k, v]) => JOB_ID_PARAMS.has(k.toLowerCase()) && v.trim()).map(([k, v]) => [k.toLowerCase(), v.trim()]);
+  if (!kept.length) return base;
+  kept.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return `${base}?${new URLSearchParams(kept).toString()}`;
+}
+
 /** linkedin.com/in/<slug> only; returns null for anything that isn't a public profile URL. */
 export function normalizeLinkedInProfile(raw) {
   const n = normalizeUrl(raw);

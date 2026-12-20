@@ -124,6 +124,12 @@ try {
   process.exit(1);
 }
 
+/**
+ * EMAIL_SENDING: real email leaves the app only when this is explicitly "enabled". Unset, blank or "disabled" means off,
+ * in every environment (development, test and production alike).
+ */
+export const emailSendingEnabledFrom = (value) => value === 'enabled';
+
 // The raw values are dropped from `env`: only the parsed forms below are kept.
 const { APP_PASSWORD_HASH: _hash, SESSION_SECRET: _sessionSecret, ...publicData } = parsed.data;
 export const env = Object.freeze({
@@ -132,7 +138,7 @@ export const env = Object.freeze({
   ALLOWED_HOST_LIST: Object.freeze(ALLOWED_HOST_LIST),
   ACCESS,
   PROXY_SECRET,
-  EMAIL_SENDING_ENABLED: (parsed.data.EMAIL_SENDING ?? (parsed.data.NODE_ENV === 'production' ? 'disabled' : 'enabled')) === 'enabled',
+  EMAIL_SENDING_ENABLED: emailSendingEnabledFrom(parsed.data.EMAIL_SENDING),
   DATABASE_PATH:
     parsed.data.DATABASE_FILE === ':memory:'
       ? ':memory:'

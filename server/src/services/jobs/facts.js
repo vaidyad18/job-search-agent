@@ -43,9 +43,24 @@ export function detectWorkMode(text) {
   return null;
 }
 
+const INTERNSHIP_RE = new RegExp(
+  [
+    String.raw`\b(?:this|the) (?:role|position|opportunity|job|program|programme) is an? (?:[\w-]+ ){0,3}internship\b`,
+    String.raw`\b(?:paid|unpaid|summer|winter|spring|fall|autumn|full[- ]time|part[- ]time|remote|virtual|\d+[- ]?(?:week|month)s?|(?:three|six|twelve)[- ]months?)\s+internship\b`,
+    String.raw`\binternship (?:program|programme|position|role|opportunity|duration|period|stipend|offer)\b`,
+    String.raw`\bintern(?:ship)? (?:role|position)\b`,
+    String.raw`\b(?:hiring|seeking|looking for) (?:an? )?(?:[\w-]+ ){0,2}interns?\b`,
+    String.raw`\b(?:as an|join us as an|join as an) (?:[\w-]+ ){0,2}intern\b`,
+    String.raw`\bstipend\b`,
+    String.raw`\bemployment type\s*[:\-–]\s*intern`,
+  ].join('|')
+);
+
 export function detectEmploymentType(text) {
   const t = text.toLowerCase();
-  if (/\binternship\b|\bintern\b/.test(t)) return 'internship';
+  // Only when the text describes this position as an internship: "A job, internship or project counts" (experience
+  // the candidate may have) or "Former interns" must not turn a full-time role into one.
+  if (INTERNSHIP_RE.test(t)) return 'internship';
   if (/\bfull[- ]time\b/.test(t)) return 'full_time';
   if (/\bpart[- ]time\b/.test(t)) return 'part_time';
   if (/\b(contract|contractor|freelance)\b/.test(t)) return 'contract';

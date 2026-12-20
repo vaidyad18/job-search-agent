@@ -48,8 +48,15 @@ Keep this key safe. If you change it, you'll have to reconnect Gmail.
 
 Restart `npm run dev`, then open **Settings → Gmail → Connect Gmail**. Make sure the "Send email on your behalf" box is ticked.
 
+**Sending is off until you turn it on.** With `EMAIL_SENDING` unset (the default, in every environment) you can connect Gmail, generate, edit and approve drafts, but every send stops with "Email sending is turned off on this server" before Gmail is contacted. To send real email, add this to `.env` and restart:
+
+```
+EMAIL_SENDING=enabled
+```
+
 ## How sending is protected
 - An email can only be sent if **all** of these are true:
+  - sending is turned on (`EMAIL_SENDING=enabled`)
   - the message is **approved**
   - it has no unresolved fact-check flags
   - the contact is **approved**

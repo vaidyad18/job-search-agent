@@ -34,9 +34,23 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Whole-word, case-insensitive phrase match ("go" does not match "google"; "c++" and "node.js" still work). */
 export function containsPhrase(text, phrase) {
+  return containsNormalized(norm(text), phrase);
+}
+// Compiled phrase patterns, reused across jobs (rescoring thousands of postings re-tests the same few hundred phrases).
+const PHRASE_RE = new Map();
+function phraseRe(p) {
+  let re = PHRASE_RE.get(p);
+  if (!re) {
+    if (PHRASE_RE.size > 5000) PHRASE_RE.clear(); // bounded: user preferences add phrases over time
+    re = new RegExp(`(^|[^a-z0-9])${escapeRe(p)}($|[^a-z0-9+#])`, 'i');
+    PHRASE_RE.set(p, re);
+  }
+  return re;
+}
+/** containsPhrase for text already passed through norm(): lets one posting be normalized once for many phrases. */
+function containsNormalized(normText, phrase) {
   const p = norm(phrase);
-  if (!p) return false;
-  return new RegExp(`(^|[^a-z0-9])${escapeRe(p)}($|[^a-z0-9+#])`, 'i').test(norm(text));
+  return p ? phraseRe(p).test(normText) : false;
 }
 
 const ROLE_NOUN_SET = new Set(ROLE_NOUNS);
@@ -144,7 +158,8 @@ export function jobSkills(job) {
   for (const s of [...(job.required_skills || []), ...(job.nice_to_have_skills || []), ...(job.tech_stack || [])]) add(s);
   if (job.description || job.title) {
     for (const s of detectSkills(text)) add(s);
-    for (const [canon, forms] of EXTRA_PATTERNS) if (forms.some((f) => containsPhrase(text, f))) add(canon);
+    const normText = norm(text);
+    for (const [canon, forms] of EXTRA_PATTERNS) if (forms.some((f) => containsNormalized(normText, f))) add(canon);
   }
   return found;
 }

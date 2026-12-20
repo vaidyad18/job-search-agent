@@ -2,7 +2,7 @@ import { getDb } from '../../db/connection.js';
 import { jobRepository } from '../../repositories/jobRepository.js';
 import { applicationRepository } from '../../repositories/applicationRepository.js';
 import { companyService } from '../companies/companyService.js';
-import { normalizeUrl } from '../../utils/normalize.js';
+import { normalizeUrl, normalizeJobUrl } from '../../utils/normalize.js';
 import { notFound, conflict } from '../../utils/errors.js';
 import { extractJob, fetchJobDescription, JOB_FIELDS } from './extractionPipeline.js';
 import { inferSeniority, inferJobCategory } from './facts.js';
@@ -30,9 +30,16 @@ function withTitleClassifications(fields) {
 }
 
 async function findDuplicate({ job_url, source_type, ats_job_id }, excludeId) {
-  const norm = normalizeUrl(job_url);
+  const norm = normalizeJobUrl(job_url);
   const byUrl = norm && (await jobRepository.findByNormalizedUrl(norm));
   if (byUrl && byUrl.id !== excludeId) return byUrl;
+  // Jobs saved before job-identifying parameters were kept are stored under the query-less form: such a row is the
+  // same job only if its own URL canonicalizes to the same key (stripe.com/jobs/search?gh_jid=1 ≠ …?gh_jid=2).
+  const legacy = normalizeUrl(job_url);
+  if (legacy && legacy !== norm) {
+    const old = await jobRepository.findByNormalizedUrl(legacy);
+    if (old && old.id !== excludeId && normalizeJobUrl(old.job_url) === norm) return old;
+  }
   const byAts = ats_job_id && ['greenhouse', 'lever', 'ashby'].includes(source_type) && (await jobRepository.findByAts(source_type, ats_job_id));
   if (byAts && byAts.id !== excludeId) return byAts;
   return null;
@@ -63,7 +70,7 @@ export const jobService = {
     const jobId = await getDb().transaction(async (trx) => {
       const { company } = await companyService.upsert(companyInput, trx);
       const id = await jobRepository.create(
-        { ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeUrl(fields.job_url), feed_status: track ? 'saved' : 'new' },
+        { ...fields, original_description: fields.original_description ?? fields.description, company_id: company.id, job_url_normalized: normalizeJobUrl(fields.job_url), feed_status: track ? 'saved' : 'new' },
         trx
       );
       if (track) await applicationRepository.create(id, trx);
@@ -114,7 +121,7 @@ export const jobService = {
     if (patch.job_url !== undefined) {
       const dup = await findDuplicate({ job_url: patch.job_url }, id);
       if (dup) throw conflict('Another saved job has this URL', { code: 'DUPLICATE_JOB', details: { job_id: dup.id } });
-      data.job_url_normalized = normalizeUrl(patch.job_url);
+      data.job_url_normalized = normalizeJobUrl(patch.job_url);
     }
     await jobRepository.update(id, data);
     return this.get(id);

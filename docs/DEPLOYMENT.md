@@ -143,7 +143,7 @@ OLLAMA_MODEL=qwen2.5:3b
 - `CLIENT_ORIGIN` must be exactly the Pages URL (https, no trailing slash): sign-in and every write are checked against it.
 - `ALLOWED_HOSTS` is the bare tunnel hostname: no `https://`, no port, no wildcard. It must match exactly.
 - Leave `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` **empty**.
-- `EMAIL_SENDING=disabled` (also the default when `NODE_ENV=production`): Gmail can be connected and drafts approved, but
+- `EMAIL_SENDING=disabled` (also the default whenever it is unset, in every environment): Gmail can be connected and drafts approved, but
   every send stops with `503 EMAIL_SENDING_DISABLED` before Gmail is called; nothing is recorded as sent and the
   outreach stays approved. Set `enabled` only when you decide to send real email from the deployment.
 - The server **refuses to start** with `NODE_ENV=production` (or with `ALLOWED_HOSTS` set) unless the password hash, the

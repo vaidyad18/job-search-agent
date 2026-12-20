@@ -99,6 +99,8 @@ describe('source management helpers', () => {
     expect(lib.discoveryErrorMessage({ code: 'DUPLICATE_SOURCE', message: 'x' })).toBe('You already follow this board.');
     expect(lib.discoveryErrorMessage({ code: 'INVALID_BOARD', message: 'evil.com is not a Lever job board host.' })).toBe('evil.com is not a Lever job board host.');
     expect(lib.discoveryErrorMessage({ code: 'NETWORK_ERROR', message: 'Cannot reach the server. Is the backend running?' })).toMatch(/Cannot reach the server/);
+    // 429 from the discovery-run limit: the server's explanation is shown as is.
+    expect(lib.discoveryErrorMessage({ status: 429, code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' })).toMatch(/Too many discovery runs requested/);
     expect(lib.queuedMessage({ deduplicated: true })).toBe('Discovery is already queued');
     expect(lib.queuedMessage({ deduplicated: false, runner_running: false })).toMatch(/when the background runner is on/);
   });

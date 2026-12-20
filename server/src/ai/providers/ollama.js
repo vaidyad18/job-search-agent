@@ -76,8 +76,9 @@ export function createOllamaProvider({
 }) {
   const base = String(baseUrl).replace(/\/+$/, '');
   const shown = displayUrl(base); // never echo credentials from the URL in messages
+  // fetch's own error text can quote the full URL, credentials included: strip any user:password@ from it.
   const unreachable = (detail) =>
-    new AppError(503, `Can't reach Ollama at ${shown} (${detail}). Start Ollama (run "ollama serve" or open the Ollama app) and try again.`, { code: 'AI_UNAVAILABLE' });
+    new AppError(503, `Can't reach Ollama at ${shown} (${String(detail).replace(/\/\/[^/\s@]*@/g, '//')}). Start Ollama (run "ollama serve" or open the Ollama app) and try again.`, { code: 'AI_UNAVAILABLE' });
 
   async function post(path, body) {
     let res;

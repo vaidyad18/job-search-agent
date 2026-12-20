@@ -9,7 +9,7 @@ This document has seven parts:
 3. Feature comparison and gap analysis
 4. Proposed architecture
 5. AI recommendations that fit the hardware
-6. Milestone roadmap
+6. Milestone roadmap (6a: M6 end-to-end validation)
 7. Risks, assumptions and open questions
 
 Evidence labels used throughout:
@@ -430,13 +430,161 @@ The ordering puts the free/local foundation and correctness first, then the sche
 
 ---
 
+## 6a. M6 end-to-end validation and reliability (2026-12-20)
+
+> **Status (2026-12-20): M6 validation done; uncommitted, awaiting review.** M6 added no features. It found and fixed four defects (three from real board data, one from a real-socket test) and one performance problem, and added 17 integration and regression tests. After the owner's review it also made two security changes (see "M6 review changes" below), with 14 more tests. The labels below separate what was actually exercised from what was only mocked.
+
+Evidence labels for this section:
+
+- **[Automated]**: an automated test in the repository that passed in the final run (server 439/439, client 130/130, production build OK).
+- **[Manual]**: run by hand during M6 against a real process, browser or recorded live data. It is not repeatable from the repository.
+- **[Mocked]**: exercised only against fakes (a fake Google, the mock AI provider, a stand-in HTTP server).
+- **[Not validated]**: not exercised at all.
+
+### Real job boards (Greenhouse, Lever, Ashby)
+
+How the live data was obtained:
+
+- **[Manual]** This container's network blocks the board hosts by default. The user approved adding `boards-api.greenhouse.io`, `api.lever.co` and `api.ashbyhq.com` to this session's environment.
+- The app's HTTP layer connects directly to pinned, self-resolved IPs and has no upstream-proxy support, so it cannot reach the internet from this container.
+- Responses were therefore fetched once per board with curl, sequentially with pauses (12 requests in total), and replayed byte for byte into the app's real adapters, discovery service and task runner on a temporary in-memory database.
+- The parsing, normalisation, deduplication, scoring and run bookkeeping were exercised on live data. The socket and DNS layer was not; it stays covered by its existing mocked tests.
+
+Boards checked:
+
+| Platform | Boards (postings) | Result |
+| --- | --- | --- |
+| Greenhouse | gitlab (228), stripe (741), a nonexistent board | **Passed after a fix.** All titles, companies and locations parsed. Posted dates were stored for all 969 postings. HTML-entity content was decoded with no leftover markup. Work mode and employment type are not in this API, so they were empty; GitLab's "Remote, …" locations still count as remote for scoring. The nonexistent board gives a clear "board … was not found" failure on that source only. |
+| Lever | leverdemo (10), palantir (315), a nonexistent board | **Passed.** Work mode was filled for 324/325 postings and employment type for 320/325. Posted dates were stored for all of them. Not-found handling is as for Greenhouse. |
+| Ashby | ashby (60), linear (32), a nonexistent board | **Passed.** Work mode and employment type were filled for 92/92 postings, and posted dates were stored for all of them. Not-found handling is as for Greenhouse. |
+
+Behaviours checked on that live data:
+
+- **Board-size limits:** 200 new jobs per source per run; the rest are picked up by later runs (Stripe: 200, 200, 200, 141).
+- **Idempotency:** 1,386 jobs for 1,386 postings and no duplicates. Re-runs report everything as unchanged.
+- **Board input validation:** non-board hosts (`evil.example.com`), `../..` and an empty Ashby path were rejected with `INVALID_BOARD`.
+- **Manual add by URL:** one real job per platform was extracted correctly. Adding it again returned `DUPLICATE_JOB`.
+
+**Bug found with real data, now fixed (high impact):**
+- Greenhouse boards hosted on a company's own careers page give `absolute_url = https://stripe.com/jobs/search?gh_jid=<id>`.
+- The canonical job URL dropped the whole query string, so 740 of Stripe's 741 jobs were treated as duplicates of the first and linked to that one job.
+- The fix, `normalizeJobUrl` (in `utils/normalize.js`), keeps job-identifying parameters (`gh_jid`, `ashby_jid`, `jobId`/`job_id`, `jid`, `jk`) and still drops tracking ones.
+- Rows saved earlier under the old key are still matched when they are the same job. No migration was needed.
+
+**Bug found with real data, now fixed:**
+- Employment type was read as "internship" whenever the word appeared. GitLab's full-time posting says "A job, internship … counts" and was labelled an internship.
+- Detection now requires phrasing that describes the position itself.
+
+Not validated:
+- **[Not validated]** Live pagination: these APIs return whole boards in one response, and the largest one seen was 6.2 MB, under the 12 MB cap.
+- **[Not validated]** Real upstream timeouts and rate-limit responses. These remain **[Automated, Mocked]**.
+- **Limitation:** Greenhouse's careers-page URLs (`stripe.com/jobs/search?gh_jid=…`) cannot be added through "Add job by URL", because the page is not a known board and its board identifier is not in the URL. Discovery handles them, and so does pasting the job text.
+
+### Complete workflow
+
+**[Automated]** `test/endToEnd.test.js` covers the full journey through the real API and runner, with recorded-shape board fixtures:
+- manual add by URL, then extraction, review, correction and save;
+- duplicate add (409);
+- discovery of Greenhouse and Lever sources;
+- feed scores and explanations;
+- search and filters; save, dismiss and restore;
+- re-runs that preserve feed states;
+- tracking, after which the job appears in My Jobs, Applications and the Dashboard counts;
+- cross-source and manual-versus-discovered duplicates;
+- per-source failures (timeout, invalid JSON) that do not stop the other sources.
+
+**[Manual]** A browser check ran on a seeded scratch database at 360, 390, 768 and 1280 px. It covered Dashboard, Job Feed, Add job (feed), Discovery, Settings, My Jobs, Job details, Add job (tracker), Outreach, Profile, Applications and Follow-ups. There was no horizontal overflow, no console errors and no failed API calls, and long titles, company names and URLs wrapped correctly.
+
+### Runner
+
+- **[Automated]** Existing tests cover leases, retries, crash recovery, catch-up, graceful stop and restart survival (31 tests). A new import-graph test proves the task handlers, runner and registry cannot reach any Gmail, outreach, follow-up or campaign module, so no background task can send or draft email.
+- **[Manual]** A real server process was run with `TASK_RUNNER=on` on a scratch file database:
+  - With scheduled discovery off, the hourly `discover_jobs` task ran and recorded "Scheduled discovery is turned off" with no board run.
+  - A manual run executed and recorded its failure: "Could not resolve host", because this container has no DNS.
+  - A task queued just before SIGTERM survived shutdown ("Task runner stopped") and ran exactly once after restart.
+
+### AI provider (Ollama)
+
+- **[Automated, Mocked]** 21 existing tests use fake fetch: connection refused, timeout, missing model, invalid JSON with retry, fallback only with consent, and health.
+- **[Automated]** New `test/ollamaSocket.test.js` uses a real loopback HTTP socket and a stand-in server, not Ollama, with the provider's native fetch. It covers health and model availability, generation, timeout, non-JSON response, missing model, server error and a stopped server.
+- **Bug found and fixed:** with credentials in `OLLAMA_BASE_URL`, fetch's own error text quoted the full URL, so the "can't reach Ollama" message showed the password. It is now stripped.
+- **[Not validated]** Live Ollama: **live Ollama testing was not performed**; it is not installed here and was not installed. Ollama is not live-validated. No provider defaults changed, and no external AI was enabled.
+
+### Gmail and outreach
+
+- **[Automated, Mocked]** New `test/gmailOutreachE2E.test.js` uses a fake Google with sending switched off. It runs OAuth with exactly `openid email gmail.send`, the callback and connection status. The refresh token is stored encrypted and never returned. The flow then generates, edits and approves a draft and attempts a send. The send is refused with `EMAIL_SENDING_DISABLED`: no Gmail call was made, no message row was written, and the daily counter is unchanged. The logger was captured during the whole flow, and no token, recipient address or message text appeared in it.
+- **[Automated]** An unapproved draft cannot be sent even with sending enabled.
+- **[Not validated]** The real Google OAuth flow and a real send. **Live Gmail testing was not performed**: neither was attempted, and no email was sent. Gmail is not live-validated.
+- **[Not validated by a test]** The "Google OAuth not configured" error. The check was confirmed by reading `gmailService.js`; it cannot be toggled inside the test process because the config is frozen.
+
+### Security audit (findings by severity)
+
+No critical or high-severity findings. These were reviewed by reading the code and running the existing tests:
+- password hashing (scrypt);
+- signed, hashed and rotated sessions; login rate limits;
+- CSRF header and Origin checks; `__Host-` Secure HttpOnly SameSite cookies when deployed;
+- constant-time proxy-secret check; the Cloudflare Pages proxy (fixed origin, `/api` only, header and cookie allowlist, fails closed);
+- the allowed-hosts guard; the SSRF guard (resolve-and-pin each hop, private ranges, redirects, size caps);
+- parameterised SQL; a generic 500 handler; logger redaction.
+
+| Severity | Finding | Action |
+| --- | --- | --- |
+| Low | The Ollama "can't reach" error echoed credentials embedded in `OLLAMA_BASE_URL`. | **Fixed.** |
+| Low | `EMAIL_SENDING` defaulted to *enabled* when unset outside production. | **Fixed after review:** disabled by default in every environment (see below). |
+| Low | The manual discovery endpoints (`/api/job-discovery/run`, `/sources/:id/run`, `/sources/:id/retry`) had only the general limit of 300/min, which was also off in tests. | **Fixed after review:** a dedicated limit (see below). |
+| Info | The client bundle is one 634 kB chunk (a build warning). | Not changed. |
+
+### Performance
+
+**[Manual]** Measurements with 2,000 jobs, each with a 2.8 kB description:
+- The feed takes 15 ms using 6 queries, and the dashboard takes 9 ms. There are no N+1 patterns, and feed responses are paged at about 35 kB.
+- The first feed load after a preference change, when every job is rescored, took **3.8 s**.
+- The cause was the scorer recompiling regexes and renormalising the whole description for each of several hundred skill phrases.
+- **Fixed:** regexes are now cached and the text is normalised once per job. That load now takes **0.55 s**, with identical scores.
+- A discovery pass over 1,386 real postings took 2–13 s in memory, bounded by the 200-new-per-run cap.
+
+### M6 review changes (2026-12-20)
+
+**1. `EMAIL_SENDING` is disabled by default in every environment.**
+- Real email can leave the app only with an explicit `EMAIL_SENDING=enabled`. Unset, blank or `disabled` all mean off, in development, test and production. An invalid value stops the server at startup.
+- The rule is `emailSendingEnabledFrom` in `config/env.js`.
+- Unchanged:
+  - draft generation, editing and approval;
+  - recipient confirmation, which is still checked first (`CONFIRMATION_MISMATCH`);
+  - the daily limit, idempotency and unknown-outcome handling;
+  - the Gmail OAuth scopes.
+- The test suite opts in explicitly (`EMAIL_SENDING: 'enabled'` in `server/vitest.config.js`) so the send-path tests can reach the fake Gmail.
+- `.env.example`, `docs/DEPLOYMENT.md` and `docs/GMAIL_SETUP.md` describe the new default.
+- **[Automated]** `test/emailSendingDefault.test.js` starts separate Node processes that load the real configuration with `NODE_ENV` set to development, test and production (the latter with the sign-in and proxy credentials it needs). With `EMAIL_SENDING` absent, blank or `disabled`, sending is off; it is on only with `enabled`. The same file checks, with a fake Google, that with sending off a draft can still be generated, edited and approved; that a wrong recipient is refused with `CONFIRMATION_MISMATCH`; and that the real send is refused with `EMAIL_SENDING_DISABLED`, with no Gmail call, no message row and no change to the daily count.
+
+**2. Rate limit on manual discovery runs.**
+- `POST /api/job-discovery/run`, `/sources/:id/run` and `/sources/:id/retry` share a limit of 15 requests per minute and 120 per hour. Beyond that they get `429 RATE_LIMITED` with `Retry-After`. The Discovery page shows the server's message.
+- It is active in every environment, unlike the general `/api` limits.
+- It sits after the CSRF check and sign-in, so rejected and unauthenticated requests do not use up the budget. Its limits can be set through `createApp({ discoveryRunLimit })`.
+- Unchanged: deduplication of identical runs; scheduled discovery, which the runner queues directly and never goes through HTTP; reading status, managing sources and preferences.
+- **[Automated]** `test/discoveryRateLimit.test.js` covers:
+  - the default limits allow 15 legitimate manual runs, then refuse;
+  - run, per-source run and retry share one budget, and other endpoints are unaffected;
+  - the hourly cap;
+  - CSRF-rejected and signed-out requests do not count;
+  - a queued manual run still executes, and scheduled discovery still runs through the runner.
+
+### Deployment readiness
+
+- Ready for continued personal use on the existing deployment model: localhost or Cloudflare with password authentication, after review of the changes above.
+- Before relying on real email: Gmail was **not** live-tested. Run the real Gmail OAuth flow once with sending still off (the default), then set `EMAIL_SENDING=enabled` and send one email to an address you own.
+- Before relying on Ollama: Ollama was **not** live-tested. Check it with Settings → AI health.
+- Discovery against real boards needs normal internet access from the machine running the server. It was validated here on recorded live data, not over this container's network.
+
+---
+
 ## 7. Risks, assumptions and open questions
 
 ### Risks
 
 1. **Small-model quality.** 3–4 B models produce weaker writing and more JSON slips. Mitigations: rules-first extraction, schema-constrained decoding, zod, the guardrail, and an optional manual "quality" path.
 2. **RAM pressure (8 GB).** Running Ollama, a browser and Vite together may swap. Use `npm start` (built client) rather than dev mode when using the model heavily; one model loaded at a time.
-3. **Unverified real integrations.** Gmail OAuth/send, Gemini and Tomba have only been tested against fakes. Do a first real run before relying on them.
+3. **Unverified real integrations.** Gmail OAuth/send, Gemini and Tomba have only been tested against fakes. Do a first real run before relying on them. (M6, section 6a: still true for Gmail and Ollama; the board adapters were validated on recorded live data.)
 4. **Email deliverability and reputation.** Cold emails from a personal Gmail can be flagged. Keep low daily caps (10 by default), personalised content and opt-in attachments.
 5. **Search provider availability.** Google CSE and Bing have been retiring or restricting their APIs, and free tiers change. Verify current terms. Self-hosted SearXNG avoids keys but depends on upstream engines.
 6. **Compliance.**

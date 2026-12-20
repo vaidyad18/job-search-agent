@@ -15,13 +15,32 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
 
 /**
+ * Manual discovery runs (POST /api/job-discovery/run, /sources/:id/run, /sources/:id/retry) each queue a task that
+ * fetches public job boards. Identical requests are already deduplicated; this caps how many can be queued at all.
+ * Unlike the general /api limits it is active in every environment (tests included), and it sits after sign-in and
+ * the CSRF checks, so only accepted requests from the signed-in user count against it.
+ */
+export const DISCOVERY_RUN_LIMIT = Object.freeze({ perMinute: 15, perHour: 120 });
+const DISCOVERY_RUN_PATH = /^\/job-discovery\/(?:run|sources\/[^/]+\/(?:run|retry))\/?$/;
+
+function createDiscoveryRunLimiter({ perMinute, perHour }) {
+  const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };
+  const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'discovery-runs', validate: { xForwardedForHeader: false }, message };
+  const skip = (req) => !(req.method === 'POST' && DISCOVERY_RUN_PATH.test(req.path));
+  const minute = rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip });
+  const hour = rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'discovery-runs-hour' });
+  return [minute, hour];
+}
+
+/**
  * Options (tests only; the server uses the environment):
  *   allowedHosts — extra Host names (ALLOWED_HOSTS); access — { teamDomain, audiences } (CF_ACCESS_*) or null;
  *   proxySecret — PROXY_SHARED_SECRET or null; production — NODE_ENV === 'production';
  *   accessVerifier — a prebuilt verifier (e.g. with test keys);
  *   auth — { passwordHash, sessionSecret, ttlMs } (APP_PASSWORD_HASH, SESSION_SECRET, SESSION_TTL_HOURS) or null;
  *   sessionFile — where sessions are saved (default: sessions.json next to the database; none for an in-memory DB);
- *   clientOrigin — the app's origin (CLIENT_ORIGIN); now / loginLimit — test clock and sign-in limits.
+ *   clientOrigin — the app's origin (CLIENT_ORIGIN); now / loginLimit — test clock and sign-in limits;
+ *   discoveryRunLimit — { perMinute, perHour } for manual discovery runs (default DISCOVERY_RUN_LIMIT).
  */
 export function createApp({
   allowedHosts = env.ALLOWED_HOST_LIST,
@@ -34,6 +53,7 @@ export function createApp({
   clientOrigin = env.CLIENT_ORIGIN,
   now,
   loginLimit,
+  discoveryRunLimit = DISCOVERY_RUN_LIMIT,
 } = {}) {
   // Fail closed: production, or any non-local host, must have sign-in AND a proxy credential (env.js also refuses to start).
   if (accessRequired({ production, allowedHosts })) {
@@ -43,6 +63,7 @@ export function createApp({
   const sessionAuth = auth ? createSessionAuth({ config: auth, secureCookies: production || allowedHosts.length > 0, clientOrigin, storeFile: sessionFile, now, loginLimit }) : null;
 
   const app = express();
+  const discoveryRunLimiter = createDiscoveryRunLimiter(discoveryRunLimit);
   app.disable('x-powered-by');
   // Forwarded headers (X-Forwarded-For etc.) are never trusted: behind the tunnel every request shares one rate-limit
   // bucket, which is stricter, and nothing a caller sends can change how it is identified.
@@ -81,11 +102,11 @@ export function createApp({
     // Order: X-Requested-With → same origin → (sign-in routes) → valid session + CSRF token → everything else.
     app.use('/api', csrfGuard, sessionAuth.originGuard);
     app.use('/api/auth', sessionAuth.router);
-    app.use('/api', sessionAuth.requireSession, apiRoutes);
+    app.use('/api', sessionAuth.requireSession, discoveryRunLimiter, apiRoutes);
   } else {
     app.use('/api', csrfGuard);
     app.use('/api/auth', noAuthRouter());
-    app.use('/api', apiRoutes);
+    app.use('/api', discoveryRunLimiter, apiRoutes);
   }
 
   // Serve the built client (npm run build) so `npm start` runs everything on one port.
