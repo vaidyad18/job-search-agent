@@ -208,18 +208,36 @@ describe('preference matching', () => {
     expect(matchJob(job, {})).toMatchObject({ matched: true, reasons: ['No discovery preferences set: every job is included'] });
     const m = matchJob(job, { keywords: ['backend'], locations: ['Bengaluru'], workplace_types: ['hybrid', 'remote'], employment_types: ['full_time'], experience_keywords: ['5+ years', 'staff'] });
     expect(m.matched).toBe(true);
-    expect(m.reasons).toEqual(['Title matches “backend”', 'Location matches “Bengaluru”', 'Hybrid work', 'Full-time', 'Mentions “5+ years”']);
+    expect(m.reasons).toEqual(['Title matches “backend”', 'Location matches Bengaluru', 'Work mode matches Hybrid', 'Employment type matches Full-time', 'Mentions “5+ years”']);
     const sparse = matchJob({ title: 'Backend Engineer' }, { keywords: ['backend'], locations: ['Pune'], workplace_types: ['remote'], employment_types: ['full_time'] });
     expect(sparse).toMatchObject({ matched: true, unknown: ['location', 'work mode', 'employment type'] });
     expect(sparse.reasons.at(-1)).toBe('Not stated in the posting: location, work mode, employment type');
   });
 
-  it('rejects real mismatches with the reason; experience keywords never reject', () => {
-    expect(matchJob(job, { keywords: ['designer'] })).toMatchObject({ matched: false, mismatch: expect.stringMatching(/None of your titles/) });
+  it('keeps mismatching jobs by default (lower score, mismatch listed); excludes them only for preferences marked required', () => {
+    // Soft by default (M5): a mismatch lowers the score but never excludes the job.
+    const soft = [
+      [{ keywords: ['designer'] }, /is not related to your target roles/],
+      [{ locations: ['Pune'] }, /^Location “Bengaluru, India” is not one of your locations$/],
+      [{ workplace_types: ['remote'] }, /Hybrid work is not one of your work modes/],
+      [{ employment_types: ['contract'] }, /Full-time is not one of your employment types/],
+    ];
+    for (const [prefs, why] of soft) {
+      const m = matchJob(job, prefs);
+      expect(m, JSON.stringify(prefs)).toMatchObject({ matched: true, mismatch: null });
+      expect(m.match.mismatches.join('\n')).toMatch(why);
+      expect(m.match.score).toBe(0);
+    }
+    // Strict, per preference and only when the user asks for it.
+    expect(matchJob(job, { keywords: ['designer'], strict: { title: true } })).toMatchObject({ matched: false, mismatch: expect.stringMatching(/None of your titles/) });
+    expect(matchJob(job, { locations: ['Pune'], strict: { location: true } })).toMatchObject({ matched: false, mismatch: 'Location “Bengaluru, India” is not one of your locations' });
+    expect(matchJob(job, { workplace_types: ['remote'], strict: { work_mode: true } }).matched).toBe(false);
+    expect(matchJob(job, { employment_types: ['contract'], strict: { employment: true } }).matched).toBe(false);
+    // Strict on one preference does not make the others strict.
+    expect(matchJob(job, { locations: ['Pune'], workplace_types: ['remote'], strict: { work_mode: false, location: false, title: true } }).matched).toBe(true);
+    // Strict never excludes a job for a detail the posting does not state.
+    expect(matchJob({ title: 'Backend Engineer' }, { locations: ['Pune'], strict: { location: true } }).matched).toBe(true);
     expect(matchJob(job, { keywords: ['postgres'] }).reasons[0]).toBe('Description mentions “postgres”');
-    expect(matchJob(job, { locations: ['Pune'] })).toMatchObject({ matched: false, mismatch: 'Location “Bengaluru, India” is not one of your locations' });
-    expect(matchJob(job, { workplace_types: ['remote'] }).matched).toBe(false);
-    expect(matchJob(job, { employment_types: ['contract'] }).matched).toBe(false);
     expect(matchJob(job, { experience_keywords: ['principal'] }).matched).toBe(true);
     expect(matchJob({ ...job, location: 'Remote - India', workplace_type: 'remote' }, { locations: ['Pune'], workplace_types: ['remote'] }).reasons[0]).toBe('Remote role (you accept remote work)');
   });
@@ -292,15 +310,26 @@ describe('discovery runs and Job Feed integration', () => {
     expect(Number((await db()('jobs').count({ n: '*' }).first()).n)).toBe(2);
   });
 
-  it('skips postings that do not match the preferences, and stores the match reasons of the ones that do', async () => {
+  it('keeps non-matching postings by default (scored lower), and stores the match reasons', async () => {
     await discoveryPreferences.update({ keywords: ['engineer'], locations: ['India'] });
+    const s = await addSource();
+    const r = await svc().runSource(s.id);
+    expect(r).toMatchObject({ jobs_seen: 2, jobs_new: 2, jobs_skipped: 0 });
+    const reasons = (await db()('job_source_postings').orderBy('id')).map((p) => JSON.parse(p.match_reasons));
+    expect(reasons[0]).toEqual(['Title matches “engineer”', 'Location matches India']);
+    const scores = (await api.get('/api/job-feed?sort=score')).body.items.map((i) => i.match.score);
+    expect(scores[0]).toBeGreaterThan(scores[1]); // the mismatching posting is in the feed, ranked lower
+  });
+
+  it('skips postings that contradict a preference marked as required, and picks them up once it is relaxed', async () => {
+    await discoveryPreferences.update({ keywords: ['engineer'], locations: ['India'], strict: { title: true, location: true } });
     const s = await addSource();
     const r = await svc().runSource(s.id);
     expect(r).toMatchObject({ jobs_seen: 2, jobs_new: 1, jobs_skipped: 1 });
     const p = await db()('job_source_postings').first();
-    expect(JSON.parse(p.match_reasons)).toEqual(['Title matches “engineer”', 'Location matches “India”']);
+    expect(JSON.parse(p.match_reasons)).toEqual(['Title matches “engineer”', 'Location matches India']);
     // Loosening the preferences picks the skipped posting up on the next run.
-    await discoveryPreferences.update({ keywords: [], locations: [] });
+    await discoveryPreferences.update({ strict: { title: false, location: false } });
     expect(await svc().runSource(s.id)).toMatchObject({ jobs_new: 1, jobs_unchanged: 1 });
   });
 
@@ -513,11 +542,11 @@ describe('API', () => {
   });
 
   it('reads and updates preferences with validation, without leaking into /api/settings', async () => {
-    expect((await api.get('/api/job-discovery/preferences')).body).toEqual({ keywords: [], locations: [], workplace_types: [], employment_types: [], experience_keywords: [], scheduled_enabled: false, interval_hours: 12 });
+    expect((await api.get('/api/job-discovery/preferences')).body).toEqual({ keywords: [], locations: [], workplace_types: [], employment_types: [], experience_keywords: [], scheduled_enabled: false, interval_hours: 12, preferred_skills: [], avoid_skills: [], experience_min: null, experience_max: null, min_score: 0, weights: { title: 35, skills: 25, location: 15, work_mode: 10, employment: 5, experience: 10 }, strict: { title: false, location: false, work_mode: false, employment: false } });
     const put = await api.put('/api/job-discovery/preferences').send({ keywords: ['Backend', 'backend', 'SRE'], workplace_types: ['remote'], interval_hours: 24, scheduled_enabled: false });
     expect(put.status).toBe(200);
     expect(put.body).toMatchObject({ keywords: ['backend', 'SRE'], workplace_types: ['remote'], interval_hours: 24, scheduled_enabled: false, locations: [] });
-    for (const bad of [{ interval_hours: 5 }, { workplace_types: ['office'] }, { keywords: [''] }, { keywords: 'x' }, { other: 1 }]) {
+    for (const bad of [{ interval_hours: 5 }, { workplace_types: ['office'] }, { keywords: [''] }, { keywords: 'x' }, { other: 1 }, { strict: { skills: true } }, { strict: { title: 'yes' } }]) {
       const r = await api.put('/api/job-discovery/preferences').send(bad);
       expect(r.status, JSON.stringify(bad)).toBe(400);
       expect(r.body.error.code).toBe('VALIDATION_ERROR');
@@ -550,7 +579,8 @@ describe('migration', () => {
   it('is reversible and leaves the jobs table and its data alone', async () => {
     const s = await addSource();
     await svc().runSource(s.id);
-    await db().migrate.down();
+    await db().migrate.down(); // M5 (job_matches)
+    await db().migrate.down(); // M4
     for (const t of ['job_sources', 'job_source_runs', 'job_source_postings']) expect(await db().schema.hasTable(t)).toBe(false);
     expect(Number((await db()('jobs').count({ n: '*' }).first()).n)).toBe(2);
     await db().migrate.latest();

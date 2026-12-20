@@ -1,7 +1,7 @@
 import { Search, X } from 'lucide-react';
 import { Button } from '../ui/index.jsx';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES } from '../../lib/constants.js';
-import { EMPTY_FILTERS, SINCE_OPTIONS, hasActiveFilters } from '../../lib/jobFeed.js';
+import { EMPTY_FILTERS, MIN_SCORE_OPTIONS, SINCE_OPTIONS, SORT_OPTIONS, hasActiveFilters } from '../../lib/jobFeed.js';
 
 /** Search, filters and sort for the Job Feed. Controlled: `filters` in, `onChange(next)` out. */
 export default function FeedFilters({ filters, onChange }) {
@@ -15,7 +15,7 @@ export default function FeedFilters({ filters, onChange }) {
         </div>
         <input className="input lg:w-48" placeholder="Location" value={filters.location} onChange={set('location')} aria-label="Filter by location" maxLength={200} />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <select className="input" value={filters.workplace_type} onChange={set('workplace_type')} aria-label="Filter by work mode">
           <option value="">Any work mode</option>
           {WORKPLACE_TYPES.map((o) => (
@@ -39,9 +39,19 @@ export default function FeedFilters({ filters, onChange }) {
             </option>
           ))}
         </select>
-        <select className="input" value={filters.sort} onChange={set('sort')} aria-label="Sort jobs">
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
+        <select className="input" value={filters.min_score ?? ''} onChange={set('min_score')} aria-label="Filter by match score">
+          {MIN_SCORE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <select className="input" value={filters.sort} onChange={set('sort')} aria-label="Sort jobs" title="Most relevant: match score, with newer jobs nudged up. Jobs without a score come last.">
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
         </select>
       </div>
       {hasActiveFilters(filters) && (

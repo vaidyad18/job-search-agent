@@ -6,6 +6,8 @@ import { jobCreateSchema } from '../../schemas/jobs.js';
 import { AppError, notFound, conflict } from '../../utils/errors.js';
 import { parseBoard, listBoardJobs, normalizePosting, boardPublicUrl, platformLabel } from './boards.js';
 import { matchJob } from './matching.js';
+import { findCrossSourceDuplicate } from './duplicates.js';
+import { matchService } from '../matching/matchService.js';
 import { discoveryPreferences } from './preferences.js';
 import { logger as baseLogger } from '../../config/logger.js';
 
@@ -157,6 +159,8 @@ export function createJobDiscoveryService({ now = () => new Date(), listJobs = l
           if (['new', 'updated', 'unchanged', 'matched_existing'].includes(outcome)) stats.jobs_matched += 1;
         }
         if (postings.length > MAX_POSTINGS_PER_RUN) stats.jobs_skipped += postings.length - MAX_POSTINGS_PER_RUN;
+        // Score what this run added or changed now, so the feed does not have to (deterministic, local; non-fatal).
+        await matchService.refreshStale().catch((err) => log.warn({ err: String(err?.message || err) }, 'Scoring after discovery failed'));
         const finishedAt = iso(now());
         await jobSourceRepository.finishRun(runId, { status: 'succeeded', finished_at: finishedAt, ...stats });
         await jobSourceRepository.update(sourceId, { last_run_at: startedAt, last_success_at: finishedAt, last_error: null, last_error_at: null, consecutive_failures: 0, last_job_count: postings.length }, finishedAt);
@@ -202,24 +206,28 @@ export function createJobDiscoveryService({ now = () => new Date(), listJobs = l
       if (!m.matched) return 'skipped';
       const input = toJobInput(source, n);
       if (!input) return 'skipped';
-      const link = (jobId) => jobSourceRepository.insertPosting({ source_id: source.id, job_id: jobId, external_id: externalId, posted_at: n.posted_at || null, first_seen_at: seenAt, last_seen_at: seenAt, content_hash: hash, match_reasons: m.reasons });
+      // link_reason: why this posting belongs to the job (created | url | posting_id | similar).
+      const link = (jobId, reason) => jobSourceRepository.insertPosting({ source_id: source.id, job_id: jobId, external_id: externalId, posted_at: n.posted_at || null, first_seen_at: seenAt, last_seen_at: seenAt, content_hash: hash, match_reasons: m.reasons, link_reason: reason });
 
-      const linkExisting = async (jobId) => {
+      // An existing job (any feed state, tracked or not): link the posting, fill empty fields only, keep its state.
+      const linkExisting = async (jobId, reason) => {
         const job = await jobRepository.findById(jobId);
         if (job) await applyPatch(jobId, fillPatch(job, input));
-        await link(jobId);
+        await link(jobId, reason);
         return 'matched_existing';
       };
 
       const byAts = await jobRepository.findByAts(source.platform, input.ats_job_id);
-      if (byAts) return linkExisting(byAts.id);
+      if (byAts) return linkExisting(byAts.id, 'posting_id');
+      const similar = await findCrossSourceDuplicate(source, n);
+      if (similar) return linkExisting(similar.job_id, 'similar');
       if (newSoFar >= MAX_NEW_JOBS_PER_RUN) return 'skipped';
       try {
         const job = await jobService.create(input, { track: false });
-        await link(job.id);
+        await link(job.id, 'created');
         return 'new';
       } catch (err) {
-        if (err?.code === 'DUPLICATE_JOB' && err.details?.job_id) return linkExisting(err.details.job_id);
+        if (err?.code === 'DUPLICATE_JOB' && err.details?.job_id) return linkExisting(err.details.job_id, 'url');
         throw err;
       }
     },

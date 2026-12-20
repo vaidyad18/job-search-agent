@@ -8,6 +8,10 @@ const parse = (r) => parseJsonFields(r, JSON_FIELDS);
 const contains = (s) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 const LIKE = "LIKE ? ESCAPE '\\'";
 const PREVIEW_CHARS = 320;
+// "Most relevant" sorting only: 1 point off per 3 days in the feed, at most 10 (reached after 30 days).
+export const MAX_AGE_ADJUSTMENT = 10;
+export const AGE_DAYS_PER_POINT = 3;
+const SCORED_FIELDS = new Set(['title', 'description', 'location', 'workplace_type', 'employment_type', 'experience_min', 'experience_max', 'experience_text', 'required_skills', 'nice_to_have_skills', 'tech_stack']);
 /** SQLite stores created_at as 'YYYY-MM-DD HH:MM:SS' (UTC). */
 const sqlTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
@@ -43,8 +47,8 @@ export const jobRepository = {
    * title, company name or description. `location`: substring. `since`: Date, discovered (created) at or after.
    * Returns { items, total }; items carry a description preview, not the full description.
    */
-  async feedPage({ statuses, search, location, workplace_type, employment_type, since, sort = 'newest', limit = 20, offset = 0 } = {}, db = getDb()) {
-    const q = db('jobs as j').join('companies as c', 'c.id', 'j.company_id').leftJoin('applications as a', 'a.job_id', 'j.id');
+  async feedPage({ statuses, search, location, workplace_type, employment_type, since, min_score, sort = 'newest', limit = 20, offset = 0, now = new Date() } = {}, db = getDb()) {
+    const q = db('jobs as j').join('companies as c', 'c.id', 'j.company_id').leftJoin('applications as a', 'a.job_id', 'j.id').leftJoin('job_matches as m', 'm.job_id', 'j.id');
     if (statuses?.length) q.whereIn('j.feed_status', statuses);
     for (const term of (search || '').split(/\s+/).filter(Boolean).slice(0, 10)) {
       q.where((w) => w.whereRaw(`j.title ${LIKE}`, [contains(term)]).orWhereRaw(`c.name ${LIKE}`, [contains(term)]).orWhereRaw(`j.description ${LIKE}`, [contains(term)]));
@@ -53,16 +57,25 @@ export const jobRepository = {
     if (workplace_type) q.where('j.workplace_type', workplace_type);
     if (employment_type) q.where('j.employment_type', employment_type);
     if (since) q.where('j.created_at', '>=', sqlTime(since));
+    if (min_score != null) q.where('m.score', '>=', min_score);
 
     const total = Number((await q.clone().count({ n: '*' }).first()).n);
     const dir = sort === 'oldest' ? 'asc' : 'desc';
+    // Relevance (M5). "score": the raw stored match score, highest first. "relevance": the score minus a recency
+    // adjustment of up to 10 points as a job ages over its first 30 days in the feed, so a fresh good match beats a
+    // stale one. The adjustment is computed here, at read time, and returned separately: stored scores never change
+    // because time passes. Unscored jobs go last in both.
+    const ageAdjustment = db.raw(`MIN(${MAX_AGE_ADJUSTMENT}.0, MAX(0.0, julianday(?) - julianday(j.created_at)) / ${AGE_DAYS_PER_POINT}.0)`, [sqlTime(now)]);
+    if (sort === 'score') q.orderByRaw('m.score IS NULL').orderBy('m.score', 'desc');
+    if (sort === 'relevance') q.orderByRaw('m.score IS NULL').orderByRaw('(m.score - ?) DESC', [ageAdjustment]);
     const rows = await q
       .select(
         'j.id', 'j.title', 'j.location', 'j.workplace_type', 'j.employment_type', 'j.experience_text', 'j.experience_min', 'j.experience_max',
         'j.job_url', 'j.application_url', 'j.source_type', 'j.feed_status', 'j.created_at', 'j.updated_at',
         db.raw(`substr(j.description, 1, ${PREVIEW_CHARS * 3}) as description_head`),
         db.raw('length(j.description) as description_length'),
-        'c.name as company_name', 'a.id as application_id', 'a.status as application_status'
+        'c.name as company_name', 'a.id as application_id', 'a.status as application_status', 'm.details as match_details',
+        ...(sort === 'relevance' ? [db.raw('? as age_adjustment', [ageAdjustment])] : [])
       )
       .orderBy('j.created_at', dir)
       .orderBy('j.id', dir)
@@ -87,7 +100,10 @@ export const jobRepository = {
   },
 
   async update(id, data, db = getDb()) {
-    return db('jobs').where({ id }).update({ ...serializeJsonFields(data, JSON_FIELDS), updated_at: db.fn.now() });
+    const n = await db('jobs').where({ id }).update({ ...serializeJsonFields(data, JSON_FIELDS), updated_at: db.fn.now() });
+    // The stored relevance score (M5) depends on these fields: drop it so the job is rescored on next use.
+    if (Object.keys(data).some((k) => SCORED_FIELDS.has(k))) await db('job_matches').where({ job_id: id }).del();
+    return n;
   },
 
   delete: (id, db = getDb()) => db('jobs').where({ id }).del(),

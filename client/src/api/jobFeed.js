@@ -11,4 +11,6 @@ export const jobFeedApi = {
   add: (data) => unwrap(http.post('/job-feed', data)),
   action: (id, action) => unwrap(http.post(`/job-feed/${id}/${action}`)),
   track: (id) => unwrap(http.post(`/job-feed/${id}/track`)),
+  /** The deterministic relevance score and its explanation (no AI, nothing leaves the server). */
+  match: (id) => unwrap(http.get(`/job-feed/${id}/match`)),
 };

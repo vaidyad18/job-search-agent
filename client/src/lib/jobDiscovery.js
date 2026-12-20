@@ -21,6 +21,19 @@ export const EMPLOYMENT_TYPES = [
 ];
 export const INTERVALS = [6, 12, 24];
 
+/** Relevance-score parts, in display order, with the server's defaults (server: services/matching/scorer.js). */
+export const WEIGHT_FIELDS = [
+  { key: 'title', label: 'Job title', hint: 'Target roles and related titles' },
+  { key: 'skills', label: 'Skills', hint: 'Your preferred skills found in the posting' },
+  { key: 'location', label: 'Location' },
+  { key: 'work_mode', label: 'Work mode' },
+  { key: 'employment', label: 'Employment type' },
+  { key: 'experience', label: 'Experience', hint: 'Only when the posting states it' },
+];
+export const DEFAULT_WEIGHTS = Object.freeze({ title: 35, skills: 25, location: 15, work_mode: 10, employment: 5, experience: 10 });
+/** Which preferences exclude jobs during discovery. All off by default (soft matching). */
+export const DEFAULT_STRICT = Object.freeze({ title: false, location: false, work_mode: false, employment: false });
+
 export const EMPTY_SOURCE = { platform: 'greenhouse', board: '', company_name: '' };
 
 /** Client-side checks before sending (the server validates again and checks the host). */
@@ -45,6 +58,13 @@ export function prefsToForm(p) {
     experience_keywords: listToText(p.experience_keywords),
     workplace_types: [...(p.workplace_types || [])],
     employment_types: [...(p.employment_types || [])],
+    preferred_skills: listToText(p.preferred_skills),
+    avoid_skills: listToText(p.avoid_skills),
+    experience_min: p.experience_min ?? '',
+    experience_max: p.experience_max ?? '',
+    min_score: p.min_score ?? 0,
+    weights: { ...DEFAULT_WEIGHTS, ...(p.weights || {}) },
+    strict: { ...DEFAULT_STRICT, ...(p.strict || {}) },
     scheduled_enabled: !!p.scheduled_enabled,
     interval_hours: p.interval_hours || 12,
   };
@@ -56,10 +76,18 @@ export function formToPrefs(f) {
     experience_keywords: textToList(f.experience_keywords),
     workplace_types: f.workplace_types,
     employment_types: f.employment_types,
+    preferred_skills: textToList(f.preferred_skills),
+    avoid_skills: textToList(f.avoid_skills),
+    experience_min: numberOrNull(f.experience_min),
+    experience_max: numberOrNull(f.experience_max),
+    min_score: Number(f.min_score) || 0,
+    weights: Object.fromEntries(WEIGHT_FIELDS.map(({ key }) => [key, Number(f.weights?.[key]) || 0])),
+    strict: Object.fromEntries(Object.keys(DEFAULT_STRICT).map((k) => [k, !!f.strict?.[k]])),
     scheduled_enabled: f.scheduled_enabled,
     interval_hours: Number(f.interval_hours),
   };
 }
+const numberOrNull = (v) => (v === '' || v == null ? null : Number(v));
 export const toggleIn = (list, value) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
 
 export function when(iso) {

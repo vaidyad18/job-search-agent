@@ -17,12 +17,24 @@ export const SINCE_OPTIONS = [
   { value: '90', label: 'Past 3 months' },
 ];
 export const PAGE_SIZE = 20;
-export const EMPTY_FILTERS = Object.freeze({ search: '', location: '', workplace_type: '', employment_type: '', since_days: '', sort: 'newest' });
+export const SORT_OPTIONS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'relevance', label: 'Most relevant' },
+  { value: 'score', label: 'Highest match score' },
+];
+export const MIN_SCORE_OPTIONS = [
+  { value: '', label: 'Any match score' },
+  { value: '40', label: 'Score 40+' },
+  { value: '60', label: 'Score 60+' },
+  { value: '80', label: 'Score 80+' },
+];
+export const EMPTY_FILTERS = Object.freeze({ search: '', location: '', workplace_type: '', employment_type: '', since_days: '', min_score: '', sort: 'newest' });
 
 /** Filters + view + page → query parameters for GET /api/job-feed (blank values are dropped by the API client). */
 export function feedParams({ view = 'active', page = 1, filters = EMPTY_FILTERS }) {
   const f = { ...EMPTY_FILTERS, ...filters };
-  return { view, page, page_size: PAGE_SIZE, search: f.search.trim(), location: f.location.trim(), workplace_type: f.workplace_type, employment_type: f.employment_type, since_days: f.since_days, sort: f.sort };
+  return { view, page, page_size: PAGE_SIZE, search: f.search.trim(), location: f.location.trim(), workplace_type: f.workplace_type, employment_type: f.employment_type, since_days: f.since_days, min_score: f.min_score, sort: f.sort };
 }
 
 export const hasActiveFilters = (filters) => Object.entries(EMPTY_FILTERS).some(([k, v]) => k !== 'sort' && (filters?.[k] ?? v) !== v);
@@ -64,15 +76,32 @@ export function feedActionsFor(job) {
 const DONE = { save: 'Job saved', unsave: 'Removed from saved', dismiss: 'Job dismissed', restore: 'Job restored to your feed', track: 'Now tracking this job' };
 export const actionMessage = (action) => DONE[action] || 'Done';
 
+// Card fields an edit can change (the server's feed list returns the same names).
+const CARD_FIELDS = ['title', 'company_name', 'location', 'workplace_type', 'employment_type', 'experience_text', 'experience_min', 'experience_max', 'job_url', 'application_url'];
+const PREVIEW_CHARS = 320; // same as the server's feed preview
+export function previewOf(description) {
+  const text = String(description || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS).trimEnd()}…` : text;
+}
+
 /**
- * Merge the job returned by an action into the current page: it stays (updated) if it still belongs to the view,
- * otherwise it is removed and the total shrinks. Counts are adjusted for the state change.
+ * Merge the job returned by an action or an edit into the current page: it stays (updated) if it still belongs to the
+ * view, otherwise it is removed and the total shrinks. Counts are adjusted for the state change. `extra.match`, when
+ * given, replaces the card's match (a fresh score after an edit), so the card never shows a stale score.
  */
-export function applyFeedUpdate(page, updated, view) {
+export function applyFeedUpdate(page, updated, view, extra = {}) {
   if (!page) return page;
   const before = page.items.find((j) => j.id === updated.id);
   if (!before) return page;
-  const merged = { ...before, feed_status: updated.feed_status, application_id: updated.application_id ?? null, application_status: updated.application_status ?? null, tracked: updated.application_id != null };
+  const edited = Object.fromEntries(CARD_FIELDS.filter((k) => k in updated).map((k) => [k, updated[k]]));
+  if ('description' in updated) edited.description_preview = previewOf(updated.description);
+  if ('match' in extra) {
+    edited.match = extra.match;
+    // Keep "Most relevant" explanation consistent: same age adjustment, new score.
+    edited.ranking = before.ranking && extra.match?.score != null ? { ...before.ranking, match_score: extra.match.score, ranking_score: Math.round((extra.match.score - before.ranking.age_adjustment) * 10) / 10 } : undefined;
+  }
+  const merged = { ...before, ...edited, feed_status: updated.feed_status, application_id: updated.application_id ?? null, application_status: updated.application_status ?? null, tracked: updated.application_id != null };
   const statuses = FEED_VIEWS.find((v) => v.value === view)?.statuses;
   const keep = !statuses || statuses.includes(merged.feed_status);
   const counts = { ...page.counts };
@@ -86,6 +115,17 @@ export function applyFeedUpdate(page, updated, view) {
     items: keep ? page.items.map((j) => (j.id === updated.id ? merged : j)) : page.items.filter((j) => j.id !== updated.id),
     total: keep ? page.total : Math.max(0, page.total - 1),
   };
+}
+
+/**
+ * Save edited job details, then fetch the job's fresh relevance score (editing scored fields invalidates it on the
+ * server). Returns { updated, match }: match is null if the score could not be fetched, so callers drop the old
+ * score rather than show a stale one. Errors from the save itself propagate.
+ */
+export async function saveJobEdits(jobId, values, { update, match }) {
+  const updated = await update(jobId, values);
+  const fresh = await match(jobId).catch(() => null);
+  return { updated, match: fresh?.match ?? null, matchResponse: fresh };
 }
 
 /** What to tell the user when an add hits an existing job (409 DUPLICATE_JOB details). */

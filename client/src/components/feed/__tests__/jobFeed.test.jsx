@@ -63,7 +63,7 @@ const click = (tree, label) => {
 describe('feed helpers', () => {
   it('builds query parameters from filters and drops nothing the user set', () => {
     expect(flow.feedParams({ view: 'saved', page: 2, filters: { ...flow.EMPTY_FILTERS, search: '  go  ', workplace_type: 'remote', since_days: '7', sort: 'oldest' } })).toEqual({
-      view: 'saved', page: 2, page_size: 20, search: 'go', location: '', workplace_type: 'remote', employment_type: '', since_days: '7', sort: 'oldest',
+      view: 'saved', page: 2, page_size: 20, search: 'go', location: '', workplace_type: 'remote', employment_type: '', since_days: '7', min_score: '', sort: 'oldest',
     });
     expect(flow.hasActiveFilters(flow.EMPTY_FILTERS)).toBe(false);
     expect(flow.hasActiveFilters({ ...flow.EMPTY_FILTERS, sort: 'oldest' })).toBe(false); // sorting is not a filter

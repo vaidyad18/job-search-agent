@@ -89,10 +89,16 @@ export const jobSourceRepository = {
     const rows = await db('job_source_postings as p')
       .join('job_sources as s', 's.id', 'p.source_id')
       .whereIn('p.job_id', jobIds)
-      .select('p.job_id', 'p.source_id', 'p.external_id', 'p.posted_at', 'p.first_seen_at', 'p.last_seen_at', 'p.match_reasons', 's.platform', 's.board_token', 's.region', 's.company_name')
-      .orderBy('p.last_seen_at', 'asc');
+      .select('p.job_id', 'p.source_id', 'p.external_id', 'p.posted_at', 'p.first_seen_at', 'p.last_seen_at', 'p.match_reasons', 'p.link_reason', 's.platform', 's.board_token', 's.region', 's.company_name')
+      .orderBy('p.last_seen_at', 'asc')
+      .orderBy('p.id', 'asc');
     const out = new Map();
-    for (const r of rows.map(posting)) out.set(r.job_id, r); // later (more recent) rows win
+    const all = new Map();
+    for (const r of rows.map(posting)) {
+      out.set(r.job_id, r); // later (more recent) rows win
+      all.set(r.job_id, [...(all.get(r.job_id) || []), r]);
+    }
+    for (const [jobId, r] of out) r.postings = all.get(jobId).map((p) => ({ source_id: p.source_id, platform: p.platform, company_name: p.company_name, link_reason: p.link_reason }));
     return out;
   },
 

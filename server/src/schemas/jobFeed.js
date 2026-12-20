@@ -16,7 +16,9 @@ export const jobFeedQuery = z.object({
     .int()
     .refine((v) => FEED_SINCE_DAYS.includes(v), `Use one of ${FEED_SINCE_DAYS.join(', ')}`)
     .optional(),
-  sort: z.enum(['newest', 'oldest']).default('newest'),
+  // newest (default) | oldest | relevance (score, slightly favouring fresh jobs) | score (highest match score)
+  sort: z.enum(['newest', 'oldest', 'relevance', 'score']).default('newest'),
+  min_score: z.coerce.number().int().min(0).max(100).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   page_size: z.coerce.number().int().min(1).max(50).default(20),
 });

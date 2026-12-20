@@ -12,7 +12,8 @@ import { jobsApi } from '../../api/jobs.js';
 import { jobFeedApi } from '../../api/jobFeed.js';
 import { formatDate } from '../../lib/format.js';
 import { discoveryFacts } from '../../lib/jobDiscovery.js';
-import { actionMessage, employmentLabel, experienceLabel, feedActionsFor, feedErrorMessage, sourceLabel, workModeLabel } from '../../lib/jobFeed.js';
+import { MatchExplanation } from './MatchDetails.jsx';
+import { actionMessage, employmentLabel, experienceLabel, feedActionsFor, feedErrorMessage, saveJobEdits, sourceLabel, workModeLabel } from '../../lib/jobFeed.js';
 
 const LABELS = { save: 'Save', unsave: 'Unsave', track: 'Track this job', dismiss: 'Dismiss', restore: 'Restore' };
 
@@ -23,7 +24,7 @@ function Facts({ job, discovery }) {
     ['Work mode', workModeLabel(job.workplace_type)],
     ['Employment', employmentLabel(job.employment_type)],
     ['Experience', experienceLabel(job)],
-    ['Source', found ? `Found on ${found.via}` : sourceLabel(job)],
+    ['Source', found ? `Found on ${(discovery.found_on?.length > 1 ? discovery.found_on.map((f) => `${f.platform_label} · ${f.source_company}`) : [found.via]).join(', ')}` : sourceLabel(job)],
     ['Discovered', formatDate(job.created_at)],
     ...(found ? [['Posted', found.posted], ['Last seen on the board', found.lastSeen]] : []),
   ];
@@ -58,6 +59,8 @@ function Facts({ job, discovery }) {
 export default function JobDetailsPanel({ jobId, discovery = null, onClose, onChanged, onDeleted }) {
   const toast = useToast();
   const state = useAsync(() => jobsApi.get(jobId), [jobId]);
+  // The relevance explanation is optional: if it fails to load, the rest of the panel still works.
+  const matchState = useAsync(() => jobFeedApi.match(jobId).catch(() => null), [jobId]);
   const [busy, setBusy] = useState(null);
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
@@ -80,9 +83,12 @@ export default function JobDetailsPanel({ jobId, discovery = null, onClose, onCh
     setBusy('edit');
     setErrors({});
     try {
-      const updated = await jobsApi.update(jobId, formToJob(form));
+      // Edited details can change the score: fetch it now so the panel and the card never show a stale one. If that
+      // fails, the card drops its score rather than keep an outdated one (the next feed load brings it back).
+      const { updated, match, matchResponse } = await saveJobEdits(jobId, formToJob(form), { update: jobsApi.update, match: jobFeedApi.match });
       state.setData(updated);
-      onChanged?.(updated);
+      matchState.setData(matchResponse);
+      onChanged?.(updated, { match });
       setForm(null);
       toast.success('Job details updated');
     } catch (err) {
@@ -142,6 +148,7 @@ export default function JobDetailsPanel({ jobId, discovery = null, onClose, onCh
                 )}
               </div>
               <Facts job={j} discovery={discovery} />
+              {matchState.data?.match && <MatchExplanation match={matchState.data.match} />}
               {j.required_skills?.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs text-zinc-500">Skills:</span>

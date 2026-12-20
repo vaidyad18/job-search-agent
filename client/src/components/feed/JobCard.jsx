@@ -5,6 +5,8 @@ import { ApplicationStatusBadge } from '../shared/StatusBadge.jsx';
 import { formatDate } from '../../lib/format.js';
 import { employmentLabel, experienceLabel, feedActionsFor, hostOf, sourceLabel, workModeLabel } from '../../lib/jobFeed.js';
 import { discoveryFacts } from '../../lib/jobDiscovery.js';
+import { foundOnText } from '../../lib/jobMatch.js';
+import { MatchBadge, MatchSummary, RankingNote } from './MatchDetails.jsx';
 
 const ACTIONS = {
   save: { label: 'Save', icon: Bookmark, variant: 'secondary' },
@@ -24,6 +26,8 @@ export default function JobCard({ job, busy, onAction, onOpen }) {
   ].filter(Boolean);
   const host = hostOf(job.job_url);
   const found = discoveryFacts(job.discovery);
+  const scored = job.match?.score != null;
+  const alsoOn = foundOnText(job.discovery);
   return (
     <article className="rounded-xl border border-zinc-200 bg-white p-4 transition-shadow hover:shadow-sm sm:p-5 dark:border-zinc-800 dark:bg-zinc-900" data-testid="job-card" aria-label={`${job.title} at ${job.company_name}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -34,6 +38,7 @@ export default function JobCard({ job, busy, onAction, onOpen }) {
           <div className="text-sm text-zinc-600 dark:text-zinc-400">{job.company_name}</div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <MatchBadge match={job.match} />
           {job.tracked ? (
             <>
               <Badge tone="indigo">Tracked</Badge>
@@ -65,7 +70,12 @@ export default function JobCard({ job, busy, onAction, onOpen }) {
         </div>
       )}
 
-      {found && found.reasons.length > 0 && (
+      {scored ? (
+        <>
+          <MatchSummary match={job.match} />
+          <RankingNote ranking={job.ranking} />
+        </>
+      ) : found && found.reasons.length > 0 && (
         <p className="mt-2 text-xs text-zinc-500" data-testid="match-reasons">
           <span className="font-medium text-zinc-600 dark:text-zinc-400">Why it matched:</span> {found.reasons.join(' · ')}
         </p>
@@ -80,6 +90,7 @@ export default function JobCard({ job, busy, onAction, onOpen }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
           <span>{found ? `Found on ${found.via}` : sourceLabel(job)}</span>
+          {alsoOn && <span title={job.discovery.found_on.map((f) => `${f.platform_label} · ${f.source_company}`).join('\n')}>{alsoOn}</span>}
           {found?.posted && <span>Posted {found.posted}</span>}
           {job.job_url && (
             <a href={job.job_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-zinc-800 hover:underline dark:hover:text-zinc-200">

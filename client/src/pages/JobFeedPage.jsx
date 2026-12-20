@@ -163,7 +163,7 @@ export default function JobFeedPage() {
           jobId={openId}
           discovery={data?.items?.find((i) => i.id === openId)?.discovery ?? null}
           onClose={close}
-          onChanged={(updated) => state.setData((d) => applyFeedUpdate(d, updated, view))}
+          onChanged={(updated, extra) => state.setData((d) => applyFeedUpdate(d, updated, view, extra))}
           onDeleted={() => {
             close();
             state.reload();
