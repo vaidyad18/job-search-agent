@@ -21,6 +21,7 @@ export function acknowledgementQuestion(err, { name, action = 'approve' } = {}) 
 
 /**
  * Run `call({ acknowledge })`; if the server asks for an acknowledgement, ask you, and retry once if you agree.
+ * `confirm(question, { error, name, action })` may return a boolean or a promise of one (the in-app dialog does).
  * Returns the result, or null when you declined.
  */
 export async function withAcknowledgement(call, { name, action = 'approve', confirm = (q) => window.confirm(q) } = {}) {
@@ -28,14 +29,32 @@ export async function withAcknowledgement(call, { name, action = 'approve', conf
     return await call({ acknowledge: false });
   } catch (err) {
     if (!needsAcknowledgement(err)) throw err;
-    if (!confirm(acknowledgementQuestion(err, { name, action }))) return null;
+    if (!(await confirm(acknowledgementQuestion(err, { name, action }), { error: err, name, action }))) return null;
     return call({ acknowledge: true });
   }
 }
 
-/** One line about the people a bulk action skipped (gated or not linked), or null. */
+/** Why a bulk action left someone out, in words (the server's reason codes). */
+export const SKIP_REASON_TEXT = {
+  weak_identity: 'weak identity',
+  possibly_former: 'may have left the company',
+  former: 'left the company',
+  rejected: 'you rejected them',
+  not_linked: 'not one of this job’s people',
+};
+
+/** Each skipped person with their name and reasons in words. */
+export function describeSkips(skipped = [], byId = new Map()) {
+  return skipped.map((s) => ({
+    contact_id: s.contact_id,
+    name: byId.get(s.contact_id)?.full_name || `#${s.contact_id}`,
+    reasons: (s.reasons || []).map((r) => SKIP_REASON_TEXT[r] || r),
+  }));
+}
+
+/** One line about the people a bulk action skipped, each with their own reason, or null. */
 export function skippedSummary(skipped = [], byId = new Map()) {
   if (!skipped.length) return null;
-  const names = skipped.map((s) => byId.get(s.contact_id)?.full_name || `#${s.contact_id}`);
-  return `Skipped ${skipped.length} (needs your individual check: weak identity or may have left the company): ${names.slice(0, 5).join(', ')}${names.length > 5 ? '…' : ''}`;
+  const items = describeSkips(skipped, byId).map((s) => `${s.name} (${s.reasons.join(', ') || 'not changed'})`);
+  return `Skipped ${skipped.length} — check them one at a time: ${items.slice(0, 5).join('; ')}${items.length > 5 ? '…' : ''}`;
 }

@@ -5,7 +5,8 @@ import { AsyncBoundary, Card, EmptyState } from '../../components/ui/index.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { contactsApi } from '../../api/contacts.js';
-import { withAcknowledgement } from '../../lib/contactReview.js';
+import { reviewOne } from '../../lib/peopleReview.js';
+import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { REVIEW } from '../../lib/constants.js';
 import ContactRow from './ContactRow.jsx';
@@ -17,9 +18,10 @@ export default function ContactsPage() {
   const q = useDebounced(search);
   const state = useAsync(() => contactsApi.list({ search: q, review_status: review }), [q, review]);
 
+  const ack = useAcknowledgement();
   async function onReview(c, status) {
     try {
-      const updated = await withAcknowledgement(({ acknowledge }) => contactsApi.review(c.id, status, { acknowledge }), { name: c.full_name });
+      const updated = await reviewOne(contactsApi, c, status, ack.confirm);
       if (updated) state.setData((list) => list.map((x) => (x.id === c.id ? { ...x, ...updated } : x)));
     } catch (err) {
       toast.error(err.message);
@@ -58,6 +60,7 @@ export default function ContactsPage() {
           }
         </AsyncBoundary>
       </Card>
+      {ack.dialog}
     </>
   );
 }

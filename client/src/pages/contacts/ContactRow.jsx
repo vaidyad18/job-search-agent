@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { Check, X, Unlink, FileSearch, PenLine } from 'lucide-react';
+import { Check, X, Unlink, FileSearch, PenLine, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/index.jsx';
 import { VerificationBadge, ReviewBadge, ScoreBar, ContactLinks } from '../../components/shared/ContactBits.jsx';
 import { ROLE_LABELS } from '../../lib/constants.js';
@@ -48,12 +48,18 @@ export default function ContactRow({ contact: c, onReview, onUnlink, onCompose, 
               Write message
             </Button>
           )}
-          {c.review_status !== 'approved' && (
+          {c.review_status === 'pending' && (
             <Button size="sm" variant="secondary" icon={Check} onClick={() => onReview(c, 'approved')}>
               Approve
             </Button>
           )}
-          {c.review_status !== 'rejected' && <Button size="sm" variant="ghost" icon={X} onClick={() => onReview(c, 'rejected')} aria-label="Reject" title="Reject" />}
+          {c.review_status === 'rejected' ? (
+            <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => onReview(c, 'pending')} title="Back to “Needs review”">
+              Restore
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" icon={X} onClick={() => onReview(c, 'rejected')} aria-label="Reject" title="Reject" />
+          )}
           {onUnlink && <Button size="sm" variant="ghost" icon={Unlink} onClick={() => onUnlink(c)} aria-label="Remove from job" title="Remove from this job" />}
         </div>
       </div>

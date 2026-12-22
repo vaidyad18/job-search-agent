@@ -382,6 +382,11 @@ describe('gating (server-side)', () => {
     expect(res.body.skipped.map((s) => [s.contact_id, s.reasons])).toEqual([[weak, ['weak_identity']], [former, ['former']], [possibly, ['possibly_former']], [999, ['not_linked']]]);
     const statuses = Object.fromEntries((await db()('contacts').select('id', 'review_status')).map((r) => [r.id, r.review_status]));
     expect([statuses[solid], statuses[weak], statuses[former], statuses[possibly]]).toEqual(['approved', 'pending', 'pending', 'pending']);
+    // Bulk approve never restores someone you rejected.
+    await api.post(`/api/contacts/${solid}/review`).send({ review_status: 'rejected' });
+    const again = await api.post(`/api/jobs/${job.id}/contacts/review`).send({ contact_ids: [solid], review_status: 'approved' });
+    expect(again.body).toMatchObject({ updated: [], skipped: [{ contact_id: solid, reasons: ['rejected'], messages: ['You rejected this person'] }] });
+    expect((await db()('contacts').where({ id: solid }).first()).review_status).toBe('rejected');
     // Bulk reject is never gated.
     expect((await api.post(`/api/jobs/${job.id}/contacts/review`).send({ contact_ids: [weak, former], review_status: 'rejected' })).body.updated).toEqual([weak, former]);
   });

@@ -922,6 +922,34 @@ Four measures, computed by deterministic rules (no AI), stored separately and ne
 - The shortlist exists on the server. Its UI, field-level badges and evidence popovers are M7.6.
 - `contacts.confidence_score` and `job_contacts.confidence_score` (source reliability) are still written for compatibility but superseded by identity confidence.
 
+### M7.6 Review and selection UI (implemented 2026-12-22)
+
+M7.6 is the interface for the M7.5 measures. It adds no endpoints and no scoring changes. One server fix: bulk approve now skips people you rejected (reason `rejected`), as bulk shortlist already did; restoring a rejected person is a separate, individual action.
+
+**Where:**
+- **A job's "Discover contacts" page** (`/jobs/:id/discover`) is the review screen. People are listed in the server's order (`rank`): identity, then employment, then relevance, with rejected people last.
+  - Each person shows one line with the four measures, each labelled separately (Identity, Employment, Email, Relevance), with tooltips explaining them.
+  - Expanding a person shows each measure's reasons, the relevance components, the sources with their snippets, and possible duplicates.
+  - Filters: role, email and LinkedIn as before, plus All, Shortlisted, Needs review, Approved, Needs a check (gated) and Rejected, with counts.
+  - Checkboxes and a bulk bar: Shortlist, Skip, Clear shortlist, Approve, Reject (up to 100 at a time). The result lists who was skipped and the server's reason for each; skipped people stay ticked so you can review them one by one.
+  - Individual actions: Shortlist / Remove from shortlist, Approve, Reject, or Restore for a rejected person (who has no Shortlist or Approve button), Write message (opens a draft; nothing is sent), Remove from job.
+- **A contact's page** (`/contacts/:id`) adds a "Contact intelligence" card with the four measures, the email's evidence from the M7.1 field view, employment marking (Still works here / Left the company / Clear my mark), possible duplicates, and each linked job's relevance breakdown and shortlist status.
+- **The Contacts list** uses the same acknowledgement dialog and offers Restore instead of Approve for rejected people.
+- **Home** marks people who need a check with a "Needs a check" badge. Its "Write emails" step lists each skipped person with their own reason.
+
+**Gating in the UI:**
+- The server stays the judge. The UI never pre-filters people out of an action: it sends the request and shows the answer.
+- A 409 `ACKNOWLEDGEMENT_REQUIRED` opens a dialog (replacing `window.confirm`) with the exact reasons, the identity score and the employment status. You must tick "I’ve checked this myself" before "Approve anyway" / "Shortlist anyway" is enabled; only then is the request retried with `acknowledge: true`, which the server writes to the audit log.
+
+**Possible duplicates:** "Compare" loads both records with `GET /api/contacts/:id` and shows identity confidence, LinkedIn, email, GitHub, role, team and location side by side, each marked Match, Conflict or Not on both, with a verdict, shared source pages and each record's evidence. It is read-only: nothing is merged, split or deleted.
+
+**Code:** `client/src/lib/peopleReview.js` (display of the measures, filters, order, selection, bulk and individual actions, duplicate comparison); `client/src/components/contacts/` (`Measures.jsx`, `PersonReviewRow.jsx`, `BulkActions.jsx`, `AcknowledgeDialog.jsx`, `DuplicateReview.jsx`).
+
+**Limitations:**
+- Client tests render static markup in Node (the project has no jsdom or Testing Library), so clicks are tested through the action functions with a fake API, and the screens were checked by hand in Chromium.
+- There is no merge or split action for duplicates.
+- The all-contacts list shows stored scores and no per-job measures.
+
 
 ---
 

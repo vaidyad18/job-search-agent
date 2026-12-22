@@ -40,9 +40,10 @@ export const reviewService = {
         skipped.push({ contact_id: id, reasons: ['not_linked'], messages: ['Not one of this job’s people'] });
         continue;
       }
-      const reasons = review_status === 'approved' ? gateReasons(c) : [];
+      // Approving in bulk never restores someone you rejected (do that one at a time), and skips gated people.
+      const reasons = review_status !== 'approved' ? [] : c.review_status === 'rejected' ? ['rejected'] : gateReasons(c);
       if (reasons.length) {
-        skipped.push({ contact_id: id, reasons, messages: reasons.map((r) => GATE_REASONS[r]) });
+        skipped.push({ contact_id: id, reasons, messages: reasons.map((r) => GATE_REASONS[r] || 'You rejected this person') });
         continue;
       }
       if (c.review_status !== review_status) await contactService.update(id, { review_status });
