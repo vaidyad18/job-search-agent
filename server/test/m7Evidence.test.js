@@ -111,6 +111,7 @@ describe('M7.1 trust rules (unit)', () => {
 describe('M7.1 migration and backfill', () => {
   /** Seed every email status × review status on the pre-M7 schema, plus manual, inbox and LinkedIn contacts. */
   async function seedPreM7() {
+    await db().migrate.down(); // M7.2 (people runs)
     await db().migrate.down(); // back to M5 (job matching): the schema before M7.1
     expect(await db().schema.hasTable('contact_observations')).toBe(false);
     const [companyId] = await db()('companies').insert({ name: 'Acme', normalized_name: 'acme', domain: 'acme.com', website: 'https://acme.com' });
@@ -191,14 +192,14 @@ describe('M7.1 migration and backfill', () => {
     await seedPreM7();
     await db().migrate.latest();
     const before = await snapshot();
-    await db().migrate.down();
+    await db().migrate.down(); // M7.2
+    await db().migrate.down(); // M7.1
     for (const t of ['contact_observations', 'contact_suppressions']) expect(await db().schema.hasTable(t)).toBe(false);
     expect(await db().schema.hasColumn('contacts', 'employment_status')).toBe(false);
     expect(await snapshot()).toEqual(before);
     await db().migrate.latest();
     expect(Number((await db()('contact_observations').count({ n: '*' }).first()).n)).toBeGreaterThan(0);
-    const [{ name }] = await db()('knex_migrations').orderBy('id', 'desc').limit(1);
-    expect(name).toBe(MIGRATION);
+    expect(await db()('knex_migrations').pluck('name')).toContain(MIGRATION);
   });
 });
 

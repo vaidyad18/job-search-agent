@@ -48,8 +48,8 @@ describe('registry', () => {
     expect(r.get('x_y')).toMatchObject({ maxAttempts: 3, retryOnInterrupt: true, manual: false, recurring: null });
   });
 
-  it('the app registers only safe types (maintenance + job discovery), none of which can send email', () => {
-    expect(taskRegistry.list().map((d) => d.type).sort()).toEqual(['ai_health_check', 'cleanup_oauth_states', 'cleanup_task_history', 'discover_jobs']);
+  it('the app registers only safe types (maintenance + job and people discovery), none of which can send email', () => {
+    expect(taskRegistry.list().map((d) => d.type).sort()).toEqual(['ai_health_check', 'cleanup_oauth_states', 'cleanup_task_history', 'discover_jobs', 'discover_people']);
     for (const d of taskRegistry.list()) expect(d.handler.toString()).not.toMatch(/send|gmail|outreach/i);
   });
 });

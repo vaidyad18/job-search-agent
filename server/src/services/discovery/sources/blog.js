@@ -1,7 +1,7 @@
 import * as cheerio from 'cheerio';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
-import { aiPeople } from '../people.js';
+import { noPeopleExtractor } from '../people.js';
 
 const MAX_INDEXES = 2;
 const MAX_ARTICLES = 6;
@@ -53,7 +53,7 @@ function articleLinks(html, baseUrl) {
 export default {
   type: 'blog',
   label: 'Engineering blog authors',
-  async discover({ company }) {
+  async discover({ company, options = {} }) {
     if (!company.domain) return { candidates: [], notes: ['No company website — add it on the company page to scan its engineering blog'] };
     const d = company.domain;
     const indexes = [`https://${d}/engineering`, `https://engineering.${d}`, `https://${d}/blog/engineering`, `https://${d}/blog`, `https://blog.${d}`, `https://tech.${d}`];
@@ -84,9 +84,9 @@ export default {
         articles++;
         let authors = articleAuthors(page.body);
         if (!authors.length) {
-          // Byline in text, grounded by the AI helper (names must appear verbatim).
+          // Byline in text, grounded by the AI helper (names must appear verbatim) — only when one is passed in.
           const text = htmlToText(page.body).slice(0, 3000);
-          authors = (await aiPeople(text, company.name)).people.slice(0, 2);
+          authors = (await (options.extractPeople || noPeopleExtractor)(text, company.name)).people.slice(0, 2);
         }
         for (const a of authors) {
           candidates.push({

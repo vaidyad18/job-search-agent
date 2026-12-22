@@ -6,7 +6,8 @@ import { jobService } from '../services/jobs/jobService.js';
 import { applicationService } from '../services/applications/applicationService.js';
 import { contactService } from '../services/contacts/contactService.js';
 import { discoveryService } from '../services/discovery/discoveryService.js';
-import { discoverSchema, linkContactSchema } from '../schemas/contacts.js';
+import { peopleRunControl } from '../services/discovery/peopleRunControl.js';
+import { discoverSchema, linkContactSchema, peopleRunSchema, peopleRunListQuery } from '../schemas/contacts.js';
 import { z } from 'zod';
 
 const router = Router();
@@ -31,7 +32,11 @@ router.delete('/:id/contacts/:contactId', validate({ params: idParam.extend({ co
   await contactService.unlinkFromJob(req.valid.params.id, req.valid.params.contactId);
   res.status(204).end();
 });
+// Compatibility: interactive discovery in the request (see discoveryService.discoverForJob).
 router.post('/:id/discover', validate({ params: idParam, body: discoverSchema }), async (req, res) =>
   res.json(await discoveryService.discoverForJob(req.valid.params.id, req.valid.body))
 );
+// Background people discovery (M7.2): queued, runs in the task runner; 409 if the job already has an active run.
+router.post('/:id/people/runs', validate({ params: idParam, body: peopleRunSchema }), async (req, res) => res.status(202).json(await peopleRunControl.start(req.valid.params.id, req.valid.body)));
+router.get('/:id/people/runs', validate({ params: idParam, query: peopleRunListQuery }), async (req, res) => res.json(await peopleRunControl.list(req.valid.params.id, req.valid.query)));
 export default router;

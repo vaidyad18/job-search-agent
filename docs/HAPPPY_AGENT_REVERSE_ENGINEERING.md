@@ -654,6 +654,50 @@ Identity keys (email, LinkedIn, GitHub) are stricter, as before M7: automation o
 
 **Left for later sub-milestones:** background runs and the 25-contact total cap (M7.2), Tavily budget and per-provider consent for Hunter/Tomba (M7.3; `email_lookup` is still an explicit, off-by-default option of a discovery run until then), targeting (M7.4), identity, employment and relevance scoring (M7.5), and the field-level UI, hiding rejected people in job lists, and a Delete-and-forget button (M7.6).
 
+### M7.2 Background discovery runs (implemented 2026-12-22)
+
+**Migration `20261222000015_people_runs`** (additive, reversible):
+- `people_search_runs`: job (cascade), `task_id` (the M3 task, `SET NULL`; its attempts are in `task_runs`), trigger (`background` | `interactive`), status (`queued` | `running` | `succeeded` | `failed` | `cancelled`), options, per-source progress, attempt, counts (created, linked, skipped rejected / suppressed / over the cap), `cap_reached`, error, `cancel_requested_at` and timestamps.
+- A partial unique index allows **one active (queued or running) run per job**.
+- `job_contacts.link_source` (`discovery` | `manual`). Existing links are backfilled as `manual` when the contact's only sources are manual, otherwise `discovery`, which is the conservative choice for the cap.
+
+**Task `discover_people`** (`src/tasks/handlers/peopleDiscovery.js`):
+- Manual only: no `recurring`, and `manual: false`, so `POST /api/tasks` cannot queue it. Only `POST /api/jobs/:id/people/runs` does.
+- Runs in the existing single-worker runner with its lease, heartbeat, timeout (20 min) and bounded retries (2 attempts). `retryOnInterrupt` is safe because people merge into the same contacts and the cap is counted from the database.
+- Never calls an AI, Hunter or Tomba, and never sends anything.
+  - AI name reading was moved to `discovery/aiPeople.js`. It reaches a source only as `options.extractPeople`, which only the interactive endpoint passes.
+  - Without it, the job posting, team page and blog sources use the deterministic paths (named hiring contacts, JSON-LD, bylines). The web-search source, which needs AI to read names, is skipped with a note.
+- An import-graph test proves the handler cannot reach Gmail, outreach, campaigns, follow-ups, `ai/`, the email-finder providers, `aiPeople.js`, `discoveryService.js` or any route. The existing all-handlers test covers it too.
+
+**Shared core** (`discovery/runCore.js`), used by both the task and `POST /api/jobs/:id/discover`:
+- **Cap:** at most **25 discovery-linked contacts per job in total**, across all runs.
+  - Contacts you link or add yourself don't count.
+  - Over the cap, a new person is not created at all, and an existing company contact is not linked. Both are counted and noted.
+  - Unlinking a discovered contact frees one place.
+- **Rejected people** are skipped: they are not updated, get no new evidence and are not linked to other jobs. They stay rejected, and stay linked where they were (D9).
+- **"Delete and forget" people** are skipped. Nothing in a run lifts a suppression.
+- New links are made right after each source, so progress, the cap and a cancelled or interrupted run stay exact.
+
+**Lifecycle and recovery:**
+- **Starting:** a run is created as `queued` with its task. While it is queued or running, another start for the same job returns `409 PEOPLE_RUN_ACTIVE`, and so does `POST /discover`.
+- **Cancelling:**
+  - A queued run is cancelled at once, with its task.
+  - A running run stops before its next source and ends `cancelled`, keeping what was saved.
+  - Interactive runs can't be cancelled.
+- **Crash recovery:** an expired lease requeues the task (attempts remain) or fails it. A run whose task has ended without closing it is marked `failed` the next time it is read or a run is started, so it never blocks the job. An interactive run with no progress for 15 minutes is closed the same way.
+
+**API** (behind sign-in and the CSRF checks like every `/api` route):
+- `POST /api/jobs/:id/people/runs` → `202 { run, runner_running }`. Body: `{ sources, include_excluded }`, strict: `email_lookup` and `ai_rank` are refused.
+- `GET /api/jobs/:id/people/runs` → `{ items, cap: { limit, discovery_links } }`.
+- `GET /api/people-runs/:id`.
+- `POST /api/people-runs/:id/cancel`.
+- Starting runs counts against the existing manual-discovery run limit (15 a minute, 120 an hour, shared with job-discovery runs). Reading progress is not limited by it.
+
+**Compatibility:** `POST /api/jobs/:id/discover` is unchanged for callers. It still runs in the request, and still offers AI name reading and ranking (with consent) and `email_lookup` (explicit, until M7.3).
+- It is now recorded as an `interactive` run and obeys the cap and the skip rules.
+- Its response adds `cap` and `run_id`.
+- The client still uses this endpoint. A background-run UI belongs to M7.6.
+
 ---
 
 ## 7. Risks, assumptions and open questions

@@ -3,7 +3,7 @@ import { jobRepository } from '../../repositories/jobRepository.js';
 import { companyRepository } from '../../repositories/companyRepository.js';
 import { contactRepository } from '../../repositories/contactRepository.js';
 import { contactService } from '../contacts/contactService.js';
-import { classifyLevel, isExcludedLevel, levelPriority } from '../contacts/roles.js';
+import { isExcludedLevel, levelPriority } from '../contacts/roles.js';
 import { scoreContact } from '../contacts/ranking.js';
 import { DISCOVERY_SOURCES } from './sources/index.js';
 import { search, REMOVED_PROVIDER_MESSAGE } from '../../integrations/search/index.js';
@@ -12,9 +12,9 @@ import { EMAIL_PROVIDERS, configuredEmailProviders, findEmailWithProviders } fro
 import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { relevanceOutput, RELEVANCE_SYSTEM, buildRelevancePrompt } from '../../ai/prompts/contactRelevance.js';
 import { notFound } from '../../utils/errors.js';
-import { resolveCompanyDomain } from '../companies/domainResolver.js';
-import { logger } from '../../config/logger.js';
-import { aiContactConsent, AI_CONTACT_CONSENT_MESSAGE } from './people.js';
+import { aiPeople, aiContactConsent, AI_CONTACT_CONSENT_MESSAGE } from './aiPeople.js';
+import { runDiscoverySources } from './runCore.js';
+import { peopleRunService } from './peopleRunService.js';
 
 const MAX_EMAIL_LOOKUPS = 5;
 const MAX_AI_RANK = 20;
@@ -33,78 +33,42 @@ export const discoveryService = {
   },
 
   /**
-   * Run selected sources for a job, merge candidates into contacts (dedupe, never downgrade), link and rank them.
-   * Sources fail independently; partial results are kept. Re-running merges without duplicates.
+   * Interactive discovery (POST /api/jobs/:id/discover, kept for compatibility; the app now prefers background runs,
+   * POST /api/jobs/:id/people/runs). Runs the same core as the background task (same per-job cap of 25 discovered
+   * contacts, rejected and "Delete and forget" people skipped), recorded as an interactive run so it never overlaps a
+   * background run for the same job (409 PEOPLE_RUN_ACTIVE). Only this path may use AI name reading and ranking (with
+   * consent, D6) and Hunter/Tomba (email_lookup: true, D5).
    */
   async discoverForJob(jobId, { sources: sourceTypes, include_excluded = false, email_lookup = false, ai_rank = false }) {
     const job = await jobRepository.findById(jobId);
     if (!job) throw notFound('Job');
-    const options = { include_excluded };
-    const results = [];
-    // Email/blog/GitHub discovery all need the company's domain — resolve it first if unknown.
-    const dom = await resolveCompanyDomain(await companyRepository.findById(job.company_id), job);
-
-    const touched = new Set();
-    // People-finding sources first; email search last so it can look up emails for the people just found.
-    const ordered = [...sourceTypes.filter((t) => t !== 'email_search'), ...sourceTypes.filter((t) => t === 'email_search')];
-
-    for (const type of ordered) {
-      const src = DISCOVERY_SOURCES[type];
-      if (!src) {
-        results.push({ source: type, status: 'unavailable', found: 0, created: 0, notes: ['This source is not implemented'] });
-        continue;
-      }
-      const company = await companyRepository.findById(job.company_id); // re-read: a source may update it (e.g. github_org)
-      try {
-        const { candidates, notes, partial, emailNotes } = await src.discover({ job, company, options });
-        let created = 0;
-        let excluded = 0;
-        let suppressed = 0;
-        await getDb().transaction(async (trx) => {
-          for (const c of candidates) {
-            if (!c.full_name?.trim()) continue;
-            if (!include_excluded && isExcludedLevel(classifyLevel(c.designation))) {
-              excluded++;
-              continue;
-            }
-            const r = await contactService.upsertDiscovered(company.id, c, trx);
-            if (r.suppressed) {
-              suppressed++;
-              continue;
-            }
-            touched.add(r.id);
-            if (r.created) created++;
-          }
-        });
-        for (const [cid, note] of Object.entries(emailNotes || {})) {
-          await contactRepository.update(Number(cid), { email_search_note: note, email_searched_at: getDb().fn.now() });
-          touched.add(Number(cid));
-        }
-        if (suppressed) notes.push(`${suppressed} person(s) you deleted with "Delete and forget" were skipped`);
-        if (excluded) notes.push(`${excluded} executive/HR/sales contact(s) excluded (enable "Include executives & non-engineering" to keep them)`);
-        results.push({ source: type, label: src.label, status: partial ? 'partial' : 'ok', found: candidates.length - excluded - suppressed, created, notes });
-      } catch (err) {
-        logger.warn({ source: type, code: err.code }, 'discovery source failed');
-        results.push({ source: type, label: src.label, status: 'error', found: 0, created: 0, notes: [err.message] });
-      }
+    const run = await peopleRunService.create(jobId, { trigger: 'interactive', options: { sources: sourceTypes, include_excluded, email_lookup, ai_rank } });
+    let out;
+    try {
+      out = await runDiscoverySources(job, {
+        sources: sourceTypes,
+        include_excluded,
+        extractPeople: aiPeople, // consent and configuration are checked inside, per call
+        onProgress: ({ progress, totals, cap }) => peopleRunService.update(run.id, { source_progress: JSON.stringify(progress), contacts_created: totals.created, contacts_linked: totals.linked, cap_reached: cap.discovery_links >= cap.limit }),
+      });
+    } catch (err) {
+      await peopleRunService.close(run.id, { status: 'failed', error: String(err?.message || err).slice(0, 1000) });
+      throw err;
     }
-    for (const id of touched) await contactService.linkToJob(jobId, id);
-
-    if (email_lookup) results.push(await this.lookupEmails(job, [...touched]));
-    // Explain missing emails for contacts no email step looked at.
-    const searched = ordered.includes('email_search');
-    for (const id of touched) {
-      const c = await contactRepository.findById(id);
-      if (c && !c.email && !c.email_search_note) {
-        await contactRepository.update(id, { email_search_note: searched ? 'No public email found on the sources searched.' : 'Email search not run — enable "Public professional emails" in discovery.' });
+    const results = [...out.results];
+    try {
+      if (email_lookup) results.push(await this.lookupEmails(job, out.touched));
+      // D6: off by default, and contact details reach an AI only with your separate consent.
+      if (ai_rank && getAiProvider().configured && out.touched.length) {
+        if (await aiContactConsent()) results.push(await this.aiRank(job));
+        else results.push({ source: 'ai_rank', label: 'AI relevance ranking', status: 'unavailable', found: 0, created: 0, notes: [`${AI_CONTACT_CONSENT_MESSAGE}. Rule-based ranking kept.`] });
       }
+    } catch (err) {
+      await peopleRunService.close(run.id, { status: 'failed', error: String(err?.message || err).slice(0, 1000), extra: peopleRunService.outcomePatch(out) });
+      throw err;
     }
-    // D6: off by default, and contact details reach an AI only with your separate consent.
-    if (ai_rank && getAiProvider().configured && touched.size) {
-      if (await aiContactConsent()) results.push(await this.aiRank(job));
-      else results.push({ source: 'ai_rank', label: 'AI relevance ranking', status: 'unavailable', found: 0, created: 0, notes: [`${AI_CONTACT_CONSENT_MESSAGE}. Rule-based ranking kept.`] });
-    }
-    return { results, domain: { domain: dom.domain, source: dom.source, note: dom.note || null }, contacts: await contactService.forJob(jobId) };
+    await peopleRunService.close(run.id, { status: 'succeeded', extra: peopleRunService.outcomePatch({ ...out, results }) });
+    return { results, domain: out.domain, cap: out.cap, run_id: run.id, contacts: await contactService.forJob(jobId) };
   },
 
   /** Optional email-finder providers (Hunter / Tomba) for the highest-priority contacts still without an email. */

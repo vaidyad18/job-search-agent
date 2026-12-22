@@ -1,8 +1,7 @@
 import { search } from '../../../integrations/search/index.js';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
-import { aiPeople, evidenceAround } from '../people.js';
-import { getAiProvider } from '../../../ai/index.js';
+import { evidenceAround, NO_AI_MESSAGE, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
 
 const MAX_PAGES = 4;
 
@@ -15,9 +14,14 @@ export default {
   type: 'web_search',
   label: 'Conference talks, publications & public pages (web search)',
   needsSearch: true,
-  async discover({ company }) {
+  async discover({ company, options = {} }) {
     if (!search.configured()) return { candidates: [], notes: ['No search provider configured'] };
-    if (!getAiProvider().configured) return { candidates: [], notes: ['Needs the AI provider to read names from pages — configure an AI provider (Ollama or Gemini) in .env'] };
+    // Reading names from arbitrary pages needs the AI extractor, which only the interactive endpoint passes in.
+    if (!options.extractPeople) return { candidates: [], notes: [`${NO_AI_MESSAGE}. This source needs it, so it was skipped.`] };
+    const extract = options.extractPeople;
+    const aiStatus = (await extract.status?.()) ?? 'ok';
+    if (aiStatus === 'not_configured') return { candidates: [], notes: ['Needs the AI provider to read names from pages — configure an AI provider (Ollama or Gemini) in .env'] };
+    if (aiStatus === 'no_consent') return { candidates: [], notes: [AI_CONTACT_CONSENT_MESSAGE] };
     const c = `"${company.name}"`;
     const queries = [`${c} engineering manager speaker conference`, `${c} "software engineer" talk OR podcast OR paper -site:linkedin.com`];
     const { results, errors } = await search.many(queries, { num: 6 });
@@ -33,7 +37,7 @@ export default {
         continue;
       }
       const text = htmlToText(page.body).slice(0, 15000);
-      const { people } = await aiPeople(text, company.name);
+      const { people } = await extract(text, company.name);
       for (const p of people) {
         const ev = evidenceAround(text, p.full_name, 200) || '';
         if (!ev.toLowerCase().includes(company.name.toLowerCase())) continue; // must be tied to the company on the page

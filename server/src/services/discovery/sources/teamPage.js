@@ -1,6 +1,6 @@
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
-import { jsonLdPeople, aiPeople, linkedInNear, evidenceAround, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
+import { jsonLdPeople, linkedInNear, evidenceAround, noPeopleExtractor, AI_CONTACT_CONSENT_MESSAGE, NO_AI_MESSAGE } from '../people.js';
 import { publicEmailStatus } from '../email.js';
 import { emailsNearName, emailMatchesName } from '../emailFinder.js';
 
@@ -10,7 +10,7 @@ const MAX_PAGES = 3;
 export default {
   type: 'team_page',
   label: 'Company team / about pages',
-  async discover({ company }) {
+  async discover({ company, options = {} }) {
     const notes = [];
     const base = company.website || (company.domain ? `https://${company.domain}` : null);
     if (!base) return { candidates: [], notes: ['No company website — add it on the company page to scan its team pages'] };
@@ -32,9 +32,10 @@ export default {
     for (const page of pages) {
       const text = htmlToText(page.body);
       const people = [...jsonLdPeople(page.body)];
-      const ai = await aiPeople(text, company.name);
+      const ai = await (options.extractPeople || noPeopleExtractor)(text, company.name);
       if (ai.error) notes.push(`AI extraction failed on ${page.url}: ${ai.error}`);
       if (ai.consentMissing && !notes.includes(AI_CONTACT_CONSENT_MESSAGE)) notes.push(AI_CONTACT_CONSENT_MESSAGE);
+      if (ai.unavailable && !notes.includes(NO_AI_MESSAGE)) notes.push(NO_AI_MESSAGE);
       for (const p of ai.people) if (!people.some((x) => x.full_name.toLowerCase() === p.full_name.toLowerCase())) people.push(p);
       for (const p of people) {
         const linkedin_url = p.linkedin_url || linkedInNear(page.body, p.full_name, people.map((x) => x.full_name));

@@ -1,4 +1,4 @@
-import { aiPeople, evidenceAround, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
+import { evidenceAround, noPeopleExtractor, AI_CONTACT_CONSENT_MESSAGE, NO_AI_MESSAGE } from '../people.js';
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const MAILBOX = /^(careers?|jobs?|recruit\w*|talent\w*|hr|hiring|people|apply|resumes?|cv|work|join\w*)$/i;
@@ -6,15 +6,18 @@ const MAILBOX = /^(careers?|jobs?|recruit\w*|talent\w*|hr|hiring|people|apply|re
 export default {
   type: 'job_posting',
   label: 'Job posting',
-  async discover({ job, company }) {
+  async discover({ job, company, options = {} }) {
     const text = job.description || '';
     const candidates = [];
     const notes = [];
     if (!text.trim()) return { candidates, notes: ['No job description saved — nothing to scan. Other sources still search by company and role; add the JD later to include it.'] };
     const source = (needle, fields) => ({ type: 'job_posting', url: job.job_url, evidence: evidenceAround(text, needle), fields });
 
-    const { people, aiUsed, dropped, error, consentMissing } = await aiPeople(text, company.name);
-    if (!aiUsed) notes.push(error ? `AI name extraction failed: ${error}` : consentMissing ? `${AI_CONTACT_CONSENT_MESSAGE}. Only named hiring contacts and email addresses were scanned.` : 'AI not configured — only email addresses were scanned');
+    const { people, aiUsed, dropped, error, consentMissing, unavailable } = await (options.extractPeople || noPeopleExtractor)(text, company.name);
+    if (!aiUsed)
+      notes.push(
+        error ? `AI name extraction failed: ${error}` : unavailable ? `${NO_AI_MESSAGE}. Only named hiring contacts and email addresses were scanned.` : consentMissing ? `${AI_CONTACT_CONSENT_MESSAGE}. Only named hiring contacts and email addresses were scanned.` : 'AI not configured — only email addresses were scanned'
+      );
     if (dropped) notes.push(`${dropped} AI-suggested name(s) were dropped because they don't appear verbatim in the posting`);
 
     for (const h of job.hiring_contacts || []) {

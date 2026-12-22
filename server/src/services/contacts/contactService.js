@@ -171,8 +171,11 @@ export const contactService = {
    * Each value the source showed is recorded as an observation (with the source's origin and its own trust); the
    * contact's displayed values are then re-resolved from the evidence (see evidence.js). People you deleted with
    * "Delete and forget" are skipped. Returns { id, created } or { id: null, suppressed: true }.
+   *
+   * Options (M7.2): skipRejected — a match you rejected is left untouched and reported as { id, rejected: true };
+   * allowCreate — false when the job's discovery cap is reached: no new contact is created ({ id: null, capped: true }).
    */
-  async upsertDiscovered(companyId, cand, trx = getDb()) {
+  async upsertDiscovered(companyId, cand, trx = getDb(), { skipRejected = false, allowCreate = true } = {}) {
     const data = normalizeFields({
       full_name: cand.full_name,
       designation: cand.designation ?? null,
@@ -192,6 +195,8 @@ export const contactService = {
 
     let existing = await contactRepository.findStrongMatch(companyId, data, trx);
     if (!existing) existing = (await contactRepository.findByName(companyId, data.normalized_name, trx))[0];
+    if (existing && skipRejected && existing.review_status === 'rejected') return { id: existing.id, created: false, rejected: true };
+    if (!existing && !allowCreate) return { id: null, created: false, capped: true };
     const source = { source_type: cand.source.type, source_url: cand.source.url ?? null, evidence_snippet: cand.source.evidence?.slice(0, 1000) ?? null, fields_supported: cand.source.fields ?? [], origin };
     const now = trx.fn.now();
 
@@ -235,14 +240,15 @@ export const contactService = {
     return { id, created: !existing };
   },
 
-  async linkToJob(jobId, contactId, override = null) {
+  /** Link (or re-score) a contact for a job. linkSource is recorded only when the link is created: discovery | manual. */
+  async linkToJob(jobId, contactId, override = null, { linkSource = 'manual' } = {}) {
     const [job, contact] = await Promise.all([jobRepository.findById(jobId), contactRepository.findById(contactId)]);
     if (!job) throw notFound('Job');
     if (!contact) throw notFound('Contact');
     if (contact.company_id !== job.company_id) throw badRequest('Contact belongs to a different company than this job');
     const sources = await contactRepository.sources(contactId);
     const score = { ...scoreContact(contact, job, sources), ...(override || {}) };
-    await contactRepository.linkToJob({ job_id: jobId, contact_id: contactId, ...score, updated_at: getDb().fn.now() });
+    await contactRepository.linkToJob({ job_id: jobId, contact_id: contactId, ...score, link_source: linkSource, updated_at: getDb().fn.now() });
   },
 
   unlinkFromJob: (jobId, contactId) => contactRepository.unlinkFromJob(jobId, contactId),

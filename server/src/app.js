@@ -16,12 +16,12 @@ import apiRoutes from './routes/index.js';
 
 /**
  * Manual discovery runs (POST /api/job-discovery/run, /sources/:id/run, /sources/:id/retry) each queue a task that
- * fetches public job boards. Identical requests are already deduplicated; this caps how many can be queued at all.
+ * fetches public job boards; POST /api/jobs/:id/people/runs queues a people-discovery task (M7.2). Identical requests are already deduplicated; this caps how many can be queued at all.
  * Unlike the general /api limits it is active in every environment (tests included), and it sits after sign-in and
  * the CSRF checks, so only accepted requests from the signed-in user count against it.
  */
 export const DISCOVERY_RUN_LIMIT = Object.freeze({ perMinute: 15, perHour: 120 });
-const DISCOVERY_RUN_PATH = /^\/job-discovery\/(?:run|sources\/[^/]+\/(?:run|retry))\/?$/;
+const DISCOVERY_RUN_PATH = /^\/(?:job-discovery\/(?:run|sources\/[^/]+\/(?:run|retry))|jobs\/[^/]+\/people\/runs)\/?$/;
 
 function createDiscoveryRunLimiter({ perMinute, perHour }) {
   const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };

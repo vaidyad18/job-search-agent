@@ -17,6 +17,7 @@ import applicationRoutes, { interviewRoutes } from './applications.js';
 import taskRoutes from './tasks.js';
 import jobFeedRoutes from './jobFeed.js';
 import jobDiscoveryRoutes from './jobDiscovery.js';
+import peopleRunRoutes from './peopleRuns.js';
 
 const router = Router();
 
@@ -46,5 +47,6 @@ router.use('/interviews', interviewRoutes);
 router.use('/tasks', taskRoutes);
 router.use('/job-feed', jobFeedRoutes);
 router.use('/job-discovery', jobDiscoveryRoutes);
+router.use('/people-runs', peopleRunRoutes);
 
 export default router;

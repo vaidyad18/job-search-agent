@@ -45,4 +45,16 @@ export const discoverSchema = z.object({
   ai_rank: z.boolean().default(false), // D6: off by default; also needs the ai_contact_consent setting
 });
 
+/**
+ * Background people discovery (M7.2). Strict: email_lookup (Hunter/Tomba) and ai_rank are not accepted here — the
+ * background task never calls an email finder or an AI.
+ */
+export const peopleRunSchema = z
+  .object({
+    sources: z.array(z.enum(DISCOVERY_SOURCE_KEYS)).min(1).max(DISCOVERY_SOURCE_KEYS.length).default(['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'email_search']),
+    include_excluded: z.boolean().default(false),
+  })
+  .strict();
+export const peopleRunListQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
+
 export const linkContactSchema = z.object({ contact_id: z.number().int().positive() });
