@@ -731,6 +731,60 @@ Identity keys (email, LinkedIn, GitHub) are stricter, as before M7: automation o
 
 **Testing:** all provider tests use fakes (`server/test/m7Providers.test.js`, plus `discovery2.test.js`). **No live Tavily, Hunter or Tomba call has been made**; the response mappings follow the providers' public documentation and need live validation with your own keys if you choose to do that.
 
+### M7.4 Company and team targeting (implemented 2026-12-22)
+
+**Migration `20261222000017_job_people_targets`** (additive, reversible):
+- `job_people_targets`: **one row per job** (unique `job_id`, deleted with the job). It has two halves that are never mixed:
+  - **suggestions** (`suggested_teams`, `suggested_departments`, `suggested_roles`, `suggested_locations`, `suggested_location_mode` and its reason, `suggested_work_mode`, `suggested_seniority`, `suggestion_notes`), with `suggestions_hash` and `suggestions_version`;
+  - **your edits** (`teams`, `departments`, `roles`, `locations`, `location_mode`, `include_recruiters`, `include_hr_generalists`, `include_executives`). `NULL` means "not edited".
+  - `location_mode` and `suggested_location_mode` are restricted to `filter` | `signal` | `any` by CHECK constraints.
+- `people_search_runs.targeting_snapshot`: the effective targeting a run uses, copied when the run is created.
+
+**Precedence:** effective value = your edit ?? the suggestion ?? the default. Include toggles default to recruiters **in**, HR generalists and executives **out** (D1); sales/marketing stay out. Suggestions are recomputed automatically when the job's title, description, location, work mode, department, seniority, category or company name changes (or the extractor changes). A refresh writes only the suggestion columns, so **your edits always survive it**. Setting an edited field back to `null` returns it to the suggestion.
+
+**Deterministic extraction** (`services/discovery/targeting/extract.js`; no AI, no network):
+- **Teams:** "join our X team", "in/on/for/as part of the X team/squad/group/pod/tribe", "The X team is hiring / owns / builds", and "Team: X" lines. Words like *our, talented, fast-growing* are stripped, and so is the company name ("Acme Payments" → "Payments"). The company itself ("join the Acme team"), generic phrases ("our amazing team") and collaboration ("work with the Marketing team") are not teams.
+- **Departments:** "X org / organization / department / division", "Department: X" lines, a function word used as a team ("our engineering team" → Engineering), and the structured `department` field. Only when none is stated, one is **inferred** from the job title or category (for example "Engineering"), marked `explicit: false`.
+- **Locations:** the structured location field, split on `;`, `|`, ` / `, " or ", " & ". From the description: "the team is based in X", "X-based team", "our X office/hub", "this role is based in X", and "Remote (US/EMEA/…)". The same city stated twice is one place.
+- **Work mode:** the structured field, else "Remote"/"Hybrid" in the location, else phrases in the description. When phrases conflict, the most flexible is kept and the conflict is noted.
+- **Seniority:** the structured field, else title words.
+- **Roles to look for:** "reports to the X" is explicit. Otherwise defaults by level and area are inferred (Engineering Manager, Tech Lead, the senior peer role; Engineering Director for manager/director jobs; the peer role for entry/mid jobs).
+- **Evidence:** every suggestion carries `{ text, source, explicit }`. `text` is the exact sentence of the description (cut to 300 characters around the match) or the structured field's value. `source` is one of `job_description`, `job_title`, `job_location`, `job_department`, `job_workplace_type`, `job_seniority`, `job_category` or `default`.
+- **Notes** explain what was missing or ambiguous: no team, several teams, no location, conflicting work modes, the inferred department.
+- **Limitations:** English phrasing only. A team is found only next to a team word or on a "Team:" line. Places must be capitalised and in a recognised phrase. Unusual phrasing is missed, not guessed. Several mentioned teams are all suggested (up to 5), with a note to pick one. Suggestions are a starting point to check and edit.
+
+**Location modes (D10):**
+| Mode | Suggested when | Queries | Who is kept |
+|---|---|---|---|
+| `filter` | One place (or one city twice) and not remote | Every people query is scoped to the target places (`"A"` or `("A" OR "B")`) | People whose stated location matches none of the target places (aliases like Bangalore/Bengaluru understood) are skipped and counted. People with **no stated location are kept** |
+| `signal` | Remote, any "Remote (…)" target, several countries, or more than two places | Unscoped queries, plus up to two place-scoped queries for the top role | Everyone: location never excludes. Its ranking use is part of the M7.5 relevance components |
+| `any` | No location stated | No place terms | Everyone |
+
+Remote targets are never used as query terms or filters. You can edit, add or remove locations and change the mode.
+
+**Query generation** (`targeting/queries.js`), in priority order (queries run until `SEARCH_MAX_QUERIES` or the M7.3 budget stops them):
+1. Top target roles within the team(s), or within a specific department when no team is known (never plain "Engineering").
+2. A technical recruiter, when recruiters are included.
+3. Signal mode: the top role near each target place.
+4. Each target role at the company.
+5. "CTO" / "HR Business Partner" only when you include executives / HR generalists.
+6. The original M7.3 role list fills any remaining allowance, so recall never drops below before. In filter mode these are place-scoped too.
+
+Duplicates are removed (case and spacing ignored). Email search adds one company-wide `"@domain" "Company" "Team"` query, and never place terms. The web-search source (interactive only) adds one team talk/blog query. Values in queries are validated plain text, so no quotes or operators can be injected.
+
+**Runs:** `POST /api/jobs/:id/people/runs` and the interactive `POST /api/jobs/:id/discover` both snapshot the effective targeting into the run. The background task uses the run's snapshot, so **editing targeting affects later runs only**. A run without a snapshot (created before M7.4) uses the original queries and rules. The cap of 25, rejected and suppressed handling, the Tavily budget meter, and the rule that background runs never call Hunter, Tomba or AI are unchanged. Tests cover each of these.
+
+**API** (behind sign-in; PUT also needs the CSRF header):
+- `GET /api/jobs/:id/people/targeting` → `{ job_id, suggested: { teams, departments, roles, locations (each { name, explicit, source, evidence, kind? }), location_mode, location_mode_reason, work_mode, seniority, notes, version, suggested_at }, edits: { teams, departments, roles, locations, location_mode, include: { recruiters, hr_generalists, executives }, updated_at }, effective: { teams, departments, roles, locations: [{ name, kind }], location_mode, include, work_mode, seniority }, origin: { teams: 'suggested'|'edited', …, include_recruiters: 'default'|'edited', … } }`. It creates or refreshes the suggestions (derived data) when needed.
+- `PUT /api/jobs/:id/people/targeting`: strict body, every field optional, at least one required.
+  - Fields: `teams` (≤10), `departments` (≤5), `roles` (≤10), `locations` (≤10) as string lists or `null`; `location_mode` (`filter`|`signal`|`any`|`null`); `include: { recruiters, hr_generalists, executives }` (boolean or `null`).
+  - Each value is 1–80 characters of letters, numbers, spaces and `. , & / + # ' ( ) -`. Line breaks, quotes and unknown fields are refused (400). Case-insensitive duplicates are dropped.
+  - Unknown job: 404. Only the fields sent change, and only that job's row.
+  - Rate limited: `TARGETING_EDIT_LIMIT`, 30 a minute and 300 an hour, in every environment.
+
+**No UI yet:** targeting is available through the API. Editing it in the app belongs with the people panel (M7.6).
+
+
 ---
 
 ## 7. Risks, assumptions and open questions

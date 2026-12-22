@@ -3,6 +3,7 @@ import { jobRepository } from '../../repositories/jobRepository.js';
 import { conflict, notFound } from '../../utils/errors.js';
 import { logger } from '../../config/logger.js';
 import { runDiscoverySources, discoveryLinkCount, PEOPLE_DISCOVERY_CAP } from './runCore.js';
+import { targetingService as defaultTargeting } from './targeting/targetingService.js';
 
 /**
  * People-discovery runs (M7.2). A run is a row in people_search_runs:
@@ -34,12 +35,13 @@ const json = (v, fallback) => {
 
 export function runView(row) {
   if (!row) return row;
-  return { ...row, cap_reached: !!row.cap_reached, options: json(row.options, {}), source_progress: json(row.source_progress, []), cancel_requested: !!row.cancel_requested_at };
+  const { targeting_snapshot, ...rest } = row;
+  return { ...rest, cap_reached: !!row.cap_reached, options: json(row.options, {}), source_progress: json(row.source_progress, []), cancel_requested: !!row.cancel_requested_at, targeting: json(targeting_snapshot, null) };
 }
 
 const isUniqueViolation = (err) => String(err?.code || '').startsWith('SQLITE_CONSTRAINT');
 
-export function createPeopleRunService({ now = () => new Date(), db: dbOverride } = {}) {
+export function createPeopleRunService({ now = () => new Date(), db: dbOverride, targeting = defaultTargeting } = {}) {
   const db = () => dbOverride || getDb();
 
   const service = {
@@ -87,14 +89,18 @@ export function createPeopleRunService({ now = () => new Date(), db: dbOverride 
       }
     },
 
-    /** Create a run row. Throws 409 PEOPLE_RUN_ACTIVE if the job already has an active run. */
+    /**
+     * Create a run row with a snapshot of the job's effective targeting (M7.4): the run uses this copy, so editing the
+     * targeting later only affects later runs. Throws 409 PEOPLE_RUN_ACTIVE if the job already has an active run.
+     */
     async create(jobId, { trigger, options }) {
       if (!(await jobRepository.findById(jobId))) throw notFound('Job');
       await service.reconcile({ jobId });
+      const snapshot = await targeting.snapshot(jobId);
       const t = iso(now());
       const status = trigger === 'interactive' ? 'running' : 'queued';
       try {
-        const [id] = await db()('people_search_runs').insert({ job_id: jobId, trigger, status, options: JSON.stringify(options), created_at: t, updated_at: t, started_at: trigger === 'interactive' ? t : null });
+        const [id] = await db()('people_search_runs').insert({ job_id: jobId, trigger, status, options: JSON.stringify(options), targeting_snapshot: JSON.stringify(snapshot), created_at: t, updated_at: t, started_at: trigger === 'interactive' ? t : null });
         return service.find(id);
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
@@ -147,7 +153,8 @@ export function createPeopleRunService({ now = () => new Date(), db: dbOverride 
         service.update(run.id, { source_progress: JSON.stringify(progress), contacts_created: totals.created, contacts_linked: totals.linked, skipped_rejected: totals.rejected, skipped_suppressed: totals.suppressed, skipped_cap: totals.capped, cap_reached: cap.discovery_links >= cap.limit });
       let out;
       try {
-        out = await runDiscoverySources(job, { sources: run.options.sources, include_excluded: !!run.options.include_excluded, isCancelled, onProgress });
+        // The run's own targeting snapshot (null for runs created before M7.4: the original queries are used).
+        out = await runDiscoverySources(job, { sources: run.options.sources, include_excluded: !!run.options.include_excluded, targeting: run.targeting, isCancelled, onProgress });
       } catch (err) {
         // The runner decides whether to retry; the run stays active (reconcile closes it if the task finally fails).
         await service.update(run.id, { error: String(err?.message || err).slice(0, 1000) });

@@ -2,6 +2,7 @@ import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { evidenceAround, NO_AI_MESSAGE, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
+import { targetContexts, quote } from '../targeting/queries.js';
 
 const MAX_PAGES = 4;
 
@@ -23,7 +24,9 @@ export default {
     if (aiStatus === 'not_configured') return { candidates: [], notes: ['Needs the AI provider to read names from pages — configure an AI provider (Ollama or Gemini) in .env'] };
     if (aiStatus === 'no_consent') return { candidates: [], notes: [AI_CONTACT_CONSENT_MESSAGE] };
     const c = `"${company.name}"`;
-    const queries = [`${c} engineering manager speaker conference`, `${c} "software engineer" talk OR podcast OR paper -site:linkedin.com`];
+    // M7.4: a talk or post about the job's team comes first when the team is known.
+    const ctx = targetContexts(options.targeting)[0];
+    const queries = [...(ctx ? [`${c} ${quote(ctx)} engineering talk OR blog OR podcast -site:linkedin.com`] : []), `${c} engineering manager speaker conference`, `${c} "software engineer" talk OR podcast OR paper -site:linkedin.com`];
     const { results, errors } = await search.many(queries, { num: 6 });
     const notes = errors.map(searchErrorNote);
     const urls = [...new Set(results.flatMap((r) => r.items.map((i) => i.url)))].filter((u) => !/linkedin\.com|facebook\.com|twitter\.com|x\.com|instagram\.com/.test(u)).slice(0, MAX_PAGES);

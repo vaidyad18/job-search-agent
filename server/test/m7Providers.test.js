@@ -90,7 +90,8 @@ describe('migration', () => {
     expect(await db().schema.hasTable('provider_reservations')).toBe(true);
     await db()('provider_usage').insert({ provider: 'tavily', month: '2026-12', updated_at: 'x' });
     await expect(db()('provider_usage').insert({ provider: 'tavily', month: '2026-12', updated_at: 'x' })).rejects.toThrow(/UNIQUE/);
-    await db().migrate.down();
+    await db().migrate.down(); // M7.4
+    await db().migrate.down(); // M7.3
     expect(await db().schema.hasTable('provider_usage')).toBe(false);
     expect(await db().schema.hasTable('provider_reservations')).toBe(false);
     expect(await db().schema.hasTable('people_search_runs')).toBe(true);

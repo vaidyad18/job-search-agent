@@ -6,6 +6,7 @@ import { classifyLevel, isExcludedLevel } from '../contacts/roles.js';
 import { DISCOVERY_SOURCES } from './sources/index.js';
 import { resolveCompanyDomain } from '../companies/domainResolver.js';
 import { logger } from '../../config/logger.js';
+import { locationMatchesAny } from './targeting/extract.js';
 
 /**
  * The people-discovery core shared by the background task (discover_people, M7.2) and the interactive compatibility
@@ -20,14 +21,37 @@ import { logger } from '../../config/logger.js';
  *    linked or added yourself don't count, and existing links are only refreshed;
  *  - people you rejected are skipped (left untouched, never re-linked); people you deleted with "Delete and forget"
  *    are skipped;
- *  - executives / HR / sales are excluded unless include_excluded;
+ *  - who is kept by role: with a targeting snapshot (M7.4), recruiters, HR generalists and executives follow its
+ *    include toggles (defaults D1: recruiters in, HR generalists and executives out) and sales/marketing stay out;
+ *    without one, the original rule (executives / HR / sales out). include_excluded keeps everyone either way;
+ *  - location (M7.4): in filter mode, a person whose stated location matches none of the target places is skipped;
+ *    people with no stated location, and every person in signal/any mode, are kept;
  *  - cancellation is checked between sources; work already saved is kept.
  */
 export const PEOPLE_DISCOVERY_CAP = 25;
 
 export const discoveryLinkCount = async (jobId, db = getDb()) => Number((await db('job_contacts').where({ job_id: jobId, link_source: 'discovery' }).count({ n: '*' }).first()).n);
 
-export async function runDiscoverySources(job, { sources: sourceTypes, include_excluded = false, extractPeople = null, isCancelled = async () => false, onProgress = async () => {}, cap = PEOPLE_DISCOVERY_CAP } = {}) {
+/** Is this person left out by their role? (See the rules above.) Labels the app wrote (a hiring inbox) are never left out. */
+export function excludedByRole(candidate, { include_excluded = false, targeting = null } = {}) {
+  if (include_excluded || candidate.synthetic_name) return null;
+  const level = classifyLevel(candidate.designation);
+  if (!targeting) return isExcludedLevel(level) ? level : null;
+  const inc = targeting.include || {};
+  if (level === 'executive' && !inc.executives) return level;
+  if (level === 'hr' && !inc.hr_generalists) return level;
+  if (level === 'sales_marketing') return level;
+  if ((level === 'recruiter' || level === 'talent_acquisition') && !inc.recruiters) return level;
+  return null;
+}
+
+/** In filter mode: is this person's stated location outside every target place? Unknown locations are kept. */
+export function outsideTargetLocation(candidate, targeting) {
+  if (targeting?.location_mode !== 'filter' || !candidate.location) return false;
+  return !locationMatchesAny(candidate.location, targeting.locations || []);
+}
+
+export async function runDiscoverySources(job, { sources: sourceTypes, include_excluded = false, targeting = null, extractPeople = null, isCancelled = async () => false, onProgress = async () => {}, cap = PEOPLE_DISCOVERY_CAP } = {}) {
   const dom = await resolveCompanyDomain(await companyRepository.findById(job.company_id), job);
   // People-finding sources first; email search last so it can look up emails for the people just found.
   const ordered = [...sourceTypes.filter((t) => t !== 'email_search'), ...sourceTypes.filter((t) => t === 'email_search')];
@@ -54,15 +78,20 @@ export async function runDiscoverySources(job, { sources: sourceTypes, include_e
     await onProgress({ progress, totals, cap: { limit: cap, discovery_links: discoveryLinks } });
     const company = await companyRepository.findById(job.company_id); // re-read: a source may update it (e.g. github_org)
     try {
-      const { candidates, notes, partial, emailNotes } = await src.discover({ job, company, options: { include_excluded, ...(extractPeople ? { extractPeople } : {}) } });
+      const { candidates, notes, partial, emailNotes } = await src.discover({ job, company, options: { include_excluded, targeting, ...(extractPeople ? { extractPeople } : {}) } });
       let excluded = 0;
+      let outside = 0;
       const toLink = [];
       const s = { created: 0, rejected: 0, suppressed: 0, capped: 0 };
       await getDb().transaction(async (trx) => {
         for (const c of candidates) {
           if (!c.full_name?.trim()) continue;
-          if (!include_excluded && isExcludedLevel(classifyLevel(c.designation))) {
+          if (excludedByRole(c, { include_excluded, targeting })) {
             excluded++;
+            continue;
+          }
+          if (outsideTargetLocation(c, targeting)) {
+            outside++;
             continue;
           }
           const room = discoveryLinks + toLink.length < cap;
@@ -91,8 +120,9 @@ export async function runDiscoverySources(job, { sources: sourceTypes, include_e
       if (s.suppressed) notes.push(`${s.suppressed} person(s) you deleted with "Delete and forget" were skipped`);
       if (s.rejected) notes.push(`${s.rejected} person(s) you rejected were skipped`);
       if (s.capped) notes.push(`${s.capped} person(s) not added: this job already has ${cap} discovered contacts (the limit)`);
-      if (excluded) notes.push(`${excluded} executive/HR/sales contact(s) excluded (enable "Include executives & non-engineering" to keep them)`);
-      Object.assign(row, { status: partial ? 'partial' : 'ok', found: candidates.length - excluded - s.suppressed - s.rejected, created: s.created, linked: toLink.length, notes });
+      if (excluded) notes.push(targeting ? `${excluded} executive/HR/sales${targeting.include?.recruiters === false ? '/recruiter' : ''} contact(s) excluded (change who is included in the job's people targeting)` : `${excluded} executive/HR/sales contact(s) excluded (enable "Include executives & non-engineering" to keep them)`);
+      if (outside) notes.push(`${outside} person(s) skipped: their stated location is outside the target locations (location mode: filter)`);
+      Object.assign(row, { status: partial ? 'partial' : 'ok', found: candidates.length - excluded - outside - s.suppressed - s.rejected, created: s.created, linked: toLink.length, notes });
       totals.created += s.created;
       totals.linked += toLink.length;
       totals.rejected += s.rejected;

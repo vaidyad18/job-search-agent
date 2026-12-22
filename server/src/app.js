@@ -39,6 +39,16 @@ function createProviderActionLimiter({ perMinute, perHour }) {
   return [minute, hour];
 }
 
+/** Targeting edits (PUT /api/jobs/:id/people/targeting, M7.4): cheap, but limited like other writes, in every environment. */
+export const TARGETING_EDIT_LIMIT = Object.freeze({ perMinute: 30, perHour: 300 });
+const TARGETING_PATH = /^\/jobs\/[^/]+\/people\/targeting\/?$/;
+function createTargetingLimiter({ perMinute, perHour }) {
+  const message = { error: { code: 'RATE_LIMITED', message: 'Too many targeting changes. Wait a minute before saving again.' } };
+  const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'targeting-edits', validate: { xForwardedForHeader: false }, message };
+  const skip = (req) => !(req.method === 'PUT' && TARGETING_PATH.test(req.path));
+  return [rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'targeting-minute' }), rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'targeting-hour' })];
+}
+
 function createDiscoveryRunLimiter({ perMinute, perHour }) {
   const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };
   const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'discovery-runs', validate: { xForwardedForHeader: false }, message };
@@ -58,6 +68,7 @@ function createDiscoveryRunLimiter({ perMinute, perHour }) {
  *   clientOrigin — the app's origin (CLIENT_ORIGIN); now / loginLimit — test clock and sign-in limits;
  *   discoveryRunLimit — { perMinute, perHour } for manual discovery runs (default DISCOVERY_RUN_LIMIT).
  *   providerActionLimit — { perMinute, perHour } for per-contact provider actions (default PROVIDER_ACTION_LIMIT).
+ *   targetingLimit — { perMinute, perHour } for targeting edits (default TARGETING_EDIT_LIMIT).
  */
 export function createApp({
   allowedHosts = env.ALLOWED_HOST_LIST,
@@ -72,6 +83,7 @@ export function createApp({
   loginLimit,
   discoveryRunLimit = DISCOVERY_RUN_LIMIT,
   providerActionLimit = PROVIDER_ACTION_LIMIT,
+  targetingLimit = TARGETING_EDIT_LIMIT,
 } = {}) {
   // Fail closed: production, or any non-local host, must have sign-in AND a proxy credential (env.js also refuses to start).
   if (accessRequired({ production, allowedHosts })) {
@@ -81,7 +93,7 @@ export function createApp({
   const sessionAuth = auth ? createSessionAuth({ config: auth, secureCookies: production || allowedHosts.length > 0, clientOrigin, storeFile: sessionFile, now, loginLimit }) : null;
 
   const app = express();
-  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit)];
+  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit), ...createTargetingLimiter(targetingLimit)];
   app.disable('x-powered-by');
   // Forwarded headers (X-Forwarded-For etc.) are never trusted: behind the tunnel every request shares one rate-limit
   // bucket, which is stricter, and nothing a caller sends can change how it is identified.

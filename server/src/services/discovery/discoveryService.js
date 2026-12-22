@@ -54,6 +54,7 @@ export const discoveryService = {
       out = await runDiscoverySources(job, {
         sources: sourceTypes,
         include_excluded,
+        targeting: run.targeting, // M7.4: the snapshot taken when the run was created
         extractPeople: aiPeople, // consent and configuration are checked inside, per call
         onProgress: ({ progress, totals, cap }) => peopleRunService.update(run.id, { source_progress: JSON.stringify(progress), contacts_created: totals.created, contacts_linked: totals.linked, cap_reached: cap.discovery_links >= cap.limit }),
       });

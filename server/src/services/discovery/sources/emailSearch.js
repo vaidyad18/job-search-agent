@@ -5,6 +5,7 @@ import { htmlToText } from '../../jobs/text.js';
 import { contactRepository } from '../../../repositories/contactRepository.js';
 import { domainFromUrl } from '../../../utils/normalize.js';
 import { levelPriority, isExcludedLevel, classifyLevel } from '../../contacts/roles.js';
+import { targetContexts, quote } from '../targeting/queries.js';
 import { companyEmails, otherDomainEmails, emailMatchesName, emailsNearName, nameForEmail, HIRING_MAILBOX, sameOrgDomain } from '../emailFinder.js';
 
 const MAX_PAGE_FETCHES = 8;
@@ -23,9 +24,13 @@ export function designationNear(text, name) {
   return d && classifyLevel(d) !== 'other' ? d : null;
 }
 
-export function buildEmailQueries(company, d, people) {
+export function buildEmailQueries(company, d, people, targeting = null) {
   const c = `"${company.name}"`;
+  // M7.4: the job's first team (or specific department) narrows one company-wide search. Places are not used here:
+  // an address is matched by the company's domain, not by where someone sits.
+  const ctx = targetContexts(targeting)[0];
   const companyQs = [
+    ...(ctx ? [`"@${d}" ${c} ${quote(ctx)}`] : []),
     ...ROLES.map((r) => `"@${d}" ${c} "${r}"`),
     `site:${d} "@${d}"`,
     `"@${d}" speaker OR author OR talk OR podcast`,
@@ -51,7 +56,7 @@ export function buildEmailQueries(company, d, people) {
 export default {
   type: 'email_search',
   label: 'Public professional emails (company pages & web search)',
-  async discover({ company }) {
+  async discover({ company, options = {} }) {
     const notes = [];
     if (!company.domain) return { candidates: [], notes: ['Company website/domain unknown — emails can only be matched to a known company domain. Add the website on the company page.'], emailNotes: {} };
     const d = company.domain;
@@ -79,7 +84,7 @@ export default {
     let queriesRun = 0;
     const searchedNames = new Set();
     if (search.configured()) {
-      const queries = buildEmailQueries(company, d, people);
+      const queries = buildEmailQueries(company, d, people, options.targeting || null);
       const { results, errors, skipped } = await search.many(queries, { num: 8, raw: true, limit: env.EMAIL_SEARCH_MAX_QUERIES });
       queriesRun = results.length;
       for (const r of results) for (const p of people) if (r.query.includes(`"${p.full_name}"`)) searchedNames.add(p.full_name);

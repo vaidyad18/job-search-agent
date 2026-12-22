@@ -77,7 +77,7 @@ Pick one provider. Free tiers change often, so check each pricing page before si
 | **Brave Search API** | Monthly credit; a card may be required | The old free plan has ended |
 | **Google Programmable Search** | Free daily quota | Closed to new customers; only usable if you already have it |
 
-Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
+Queries are built from the job's **people targeting** (M7.4): the team, department, roles and locations found in the job description, which you can edit through `GET`/`PUT /api/jobs/:id/people/targeting`. The most specific queries run first, and the original role queries fill the rest of the allowance. Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
 
 **Tavily budget:** every Tavily query is counted against a monthly budget (default **900 credits**, leaving a margin under the 1,000 free credits). The budget is checked before each query. When it is used up, search is skipped with the note "Search skipped: the monthly Tavily budget is used up…", and the job posting, team pages, blog and GitHub sources still run. Nothing switches to another paid provider. Usage, remaining credits and the reset date (the 1st of the month, UTC) are under **Settings → Paid providers**, where the budget can be changed. Serper and Brave queries are counted too, with no limit unless you set one.
 

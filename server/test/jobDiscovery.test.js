@@ -579,6 +579,7 @@ describe('migration', () => {
   it('is reversible and leaves the jobs table and its data alone', async () => {
     const s = await addSource();
     await svc().runSource(s.id);
+    await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3 (provider usage)
     await db().migrate.down(); // M7.2 (people runs)
     await db().migrate.down(); // M7.1 (contact evidence)

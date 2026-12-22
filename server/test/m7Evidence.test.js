@@ -111,6 +111,7 @@ describe('M7.1 trust rules (unit)', () => {
 describe('M7.1 migration and backfill', () => {
   /** Seed every email status × review status on the pre-M7 schema, plus manual, inbox and LinkedIn contacts. */
   async function seedPreM7() {
+    await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3 (provider usage)
     await db().migrate.down(); // M7.2 (people runs)
     await db().migrate.down(); // back to M5 (job matching): the schema before M7.1
@@ -193,6 +194,7 @@ describe('M7.1 migration and backfill', () => {
     await seedPreM7();
     await db().migrate.latest();
     const before = await snapshot();
+    await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3
     await db().migrate.down(); // M7.2
     await db().migrate.down(); // M7.1
