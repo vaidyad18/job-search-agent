@@ -101,6 +101,7 @@ describe('migration', () => {
     expect((await request(app).delete(`/api/jobs/${job.id}`).set('X-Requested-With', 'job-agent')).status).toBe(204);
     expect(await db()('job_people_targets').where({ job_id: job.id })).toEqual([]);
 
+    await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down();
     expect(await db().schema.hasTable('job_people_targets')).toBe(false);
     expect((await db().raw('pragma table_info(people_search_runs)')).map((c) => c.name)).not.toContain('targeting_snapshot');

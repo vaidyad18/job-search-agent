@@ -29,7 +29,17 @@ export const contactUpdateSchema = contactFieldsSchema.extend({
   verification_status: z.enum(VERIFICATION_STATUSES),
   review_status: z.enum(REVIEW_STATUSES),
   email_status: z.enum(CONTACT_EMAIL_STATUSES),
+  acknowledge: z.boolean(), // M7.5: needed to approve a gated person (weak identity, possibly former, former)
 });
+
+// M7.5 review, shortlist and employment actions.
+export const reviewSchema = z.object({ review_status: z.enum(REVIEW_STATUSES), acknowledge: z.boolean().default(false) }).strict();
+const contactIds = z.array(z.number().int().positive()).min(1).max(100);
+export const bulkReviewSchema = z.object({ contact_ids: contactIds, review_status: z.enum(REVIEW_STATUSES) }).strict();
+export const SELECTIONS = ['shortlisted', 'skipped'];
+export const selectionSchema = z.object({ selection: z.enum(SELECTIONS).nullable(), acknowledge: z.boolean().default(false) }).strict();
+export const bulkSelectionSchema = z.object({ contact_ids: contactIds, selection: z.enum(SELECTIONS).nullable() }).strict();
+export const employmentMarkSchema = z.object({ status: z.enum(['current', 'former']).nullable() }).strict();
 
 export const contactListQuery = z.object({
   company_id: z.coerce.number().int().positive().optional(),

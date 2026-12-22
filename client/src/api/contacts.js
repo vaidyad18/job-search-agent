@@ -7,7 +7,12 @@ export const contactsApi = {
   get: (id) => unwrap(http.get(`/contacts/${id}`)),
   create: (data) => unwrap(http.post('/contacts', data)),
   update: (id, data) => unwrap(http.patch(`/contacts/${id}`, data)),
-  review: (id, review_status) => unwrap(http.post(`/contacts/${id}/review`, { review_status })),
+  // M7.5: approving a gated person (weak identity, possibly former, former) needs { acknowledge: true }.
+  review: (id, review_status, { acknowledge = false } = {}) => unwrap(http.post(`/contacts/${id}/review`, { review_status, ...(acknowledge ? { acknowledge: true } : {}) })),
+  bulkReview: (jobId, contact_ids, review_status) => unwrap(http.post(`/jobs/${jobId}/contacts/review`, { contact_ids, review_status })),
+  setSelection: (jobId, contactId, selection, { acknowledge = false } = {}) => unwrap(http.post(`/jobs/${jobId}/contacts/${contactId}/selection`, { selection, ...(acknowledge ? { acknowledge: true } : {}) })),
+  bulkSelection: (jobId, contact_ids, selection) => unwrap(http.post(`/jobs/${jobId}/contacts/selection`, { contact_ids, selection })),
+  markEmployment: (id, status) => unwrap(http.post(`/contacts/${id}/employment`, { status })),
   remove: (id) => unwrap(http.delete(`/contacts/${id}`)),
   forJob: (jobId) => unwrap(http.get(`/jobs/${jobId}/contacts`)),
   link: (jobId, contact_id) => unwrap(http.post(`/jobs/${jobId}/contacts`, { contact_id })),

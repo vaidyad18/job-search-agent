@@ -87,14 +87,18 @@ export function aiRankAvailability(meta) {
 export const unavailableSources = (meta) => (meta?.sources || []).filter((s) => !s.available && s.type !== 'web_search');
 
 /**
- * People to show for a job: executives/HR/sales (excluded roles) are hidden, the rest ordered by who is most likely
- * to help — engineering managers, tech leads and hiring managers first, then engineers and technical recruiters —
- * and by relevance to this job within each group.
+ * People to show for a job: executives/HR/sales (excluded roles) are hidden. The order is the server's (M7.5):
+ * solid identity before weak, then current employees before possibly-former and former ones, then relevance to this
+ * job. Without a server rank (older data), role priority then relevance.
  */
 export function rankPeople(linked = []) {
   const people = linked
     .filter((c) => !c.excluded)
-    .sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9) || (b.relevance_score ?? 0) - (a.relevance_score ?? 0) || String(a.full_name).localeCompare(String(b.full_name)));
+    .sort((a, b) =>
+      a.rank != null && b.rank != null
+        ? a.rank - b.rank
+        : (a.priority ?? 9) - (b.priority ?? 9) || (b.relevance_score ?? 0) - (a.relevance_score ?? 0) || String(a.full_name).localeCompare(String(b.full_name))
+    );
   return { people, hidden: linked.length - people.length };
 }
 

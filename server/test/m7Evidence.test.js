@@ -111,6 +111,7 @@ describe('M7.1 trust rules (unit)', () => {
 describe('M7.1 migration and backfill', () => {
   /** Seed every email status × review status on the pre-M7 schema, plus manual, inbox and LinkedIn contacts. */
   async function seedPreM7() {
+    await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3 (provider usage)
     await db().migrate.down(); // M7.2 (people runs)
@@ -194,6 +195,7 @@ describe('M7.1 migration and backfill', () => {
     await seedPreM7();
     await db().migrate.latest();
     const before = await snapshot();
+    await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3
     await db().migrate.down(); // M7.2
@@ -265,7 +267,9 @@ describe('M7.1 evidence in discovery (integration)', () => {
     const { companyId } = await company();
     const snippet = { type: 'company_website', origin: 'search_snippet', url: 'https://acme.com/events', evidence: 'priya@acme.com', fields: ['email'] };
     const { id } = await upsert(companyId, cand({ email: 'priya@acme.com' }, snippet));
-    await api.post(`/api/contacts/${id}/review`).send({ review_status: 'approved' });
+    // M7.5: a snippet showing only an email is weak identity, so approving needs an explicit acknowledgement.
+    expect((await api.post(`/api/contacts/${id}/review`).send({ review_status: 'approved' })).body.error.code).toBe('ACKNOWLEDGEMENT_REQUIRED');
+    await api.post(`/api/contacts/${id}/review`).send({ review_status: 'approved', acknowledge: true });
     let c = (await api.get(`/api/contacts/${id}`)).body;
     expect(c).toMatchObject({ email_status: 'public_unverified', can_email: false });
     // Seen again by snippets and a data provider: still not sendable.

@@ -55,8 +55,12 @@ export const contactRepository = {
     return !!(await db('contact_sources').where({ contact_id: contactId, source_type }).andWhere((w) => (source_url ? w.where({ source_url }) : w.whereNull('source_url'))).first());
   },
 
+  /** Insert or re-score a link: every column given is refreshed except the identity of the link and how it was made. */
   linkToJob: (row, db = getDb()) =>
-    db('job_contacts').insert(row).onConflict(['job_id', 'contact_id']).merge(['relevance_score', 'confidence_score', 'relevance_reason', 'updated_at']),
+    db('job_contacts')
+      .insert(row)
+      .onConflict(['job_id', 'contact_id'])
+      .merge(Object.keys(row).filter((k) => !['job_id', 'contact_id', 'link_source', 'created_at'].includes(k))),
   unlinkFromJob: (job_id, contact_id, db = getDb()) => db('job_contacts').where({ job_id, contact_id }).del(),
   jobLinks: (contactId, db = getDb()) =>
     db('job_contacts as jc')
@@ -67,7 +71,7 @@ export const contactRepository = {
   forJob: (jobId, db = getDb()) =>
     db('job_contacts as jc')
       .join('contacts as k', 'k.id', 'jc.contact_id')
-      .select('k.*', 'jc.relevance_score', 'jc.confidence_score', 'jc.relevance_reason')
+      .select('k.*', 'jc.relevance_score', 'jc.confidence_score', 'jc.relevance_reason', 'jc.relevance_components', 'jc.relevance_computed_at', 'jc.ai_relevance', 'jc.selection', 'jc.selection_updated_at', 'jc.link_source')
       .where('jc.job_id', jobId)
       .orderBy([{ column: 'jc.relevance_score', order: 'desc' }, { column: 'k.id' }]),
 };

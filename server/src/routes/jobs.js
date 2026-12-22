@@ -7,7 +7,8 @@ import { applicationService } from '../services/applications/applicationService.
 import { contactService } from '../services/contacts/contactService.js';
 import { discoveryService } from '../services/discovery/discoveryService.js';
 import { peopleRunControl } from '../services/discovery/peopleRunControl.js';
-import { discoverSchema, linkContactSchema, peopleRunSchema, peopleRunListQuery } from '../schemas/contacts.js';
+import { discoverSchema, linkContactSchema, peopleRunSchema, peopleRunListQuery, bulkReviewSchema, bulkSelectionSchema, selectionSchema } from '../schemas/contacts.js';
+import { reviewService } from '../services/contacts/reviewService.js';
 import { z } from 'zod';
 import { targetingService } from '../services/discovery/targeting/targetingService.js';
 import { targetingUpdateSchema } from '../schemas/targeting.js';
@@ -30,6 +31,12 @@ router.post('/:id/contacts', validate({ params: idParam, body: linkContactSchema
   await contactService.linkToJob(req.valid.params.id, req.valid.body.contact_id);
   res.json(await contactService.forJob(req.valid.params.id));
 });
+// M7.5: bulk review and the per-job shortlist. Bulk approve/shortlist skip gated people; one person needs acknowledge.
+router.post('/:id/contacts/review', validate({ params: idParam, body: bulkReviewSchema }), async (req, res) => res.json(await reviewService.bulkReview(req.valid.params.id, req.valid.body)));
+router.post('/:id/contacts/selection', validate({ params: idParam, body: bulkSelectionSchema }), async (req, res) => res.json(await reviewService.bulkSelection(req.valid.params.id, req.valid.body)));
+router.post('/:id/contacts/:contactId/selection', validate({ params: idParam.extend({ contactId: z.coerce.number().int().positive() }), body: selectionSchema }), async (req, res) =>
+  res.json(await reviewService.setSelection(req.valid.params.id, req.valid.params.contactId, req.valid.body))
+);
 router.delete('/:id/contacts/:contactId', validate({ params: idParam.extend({ contactId: z.coerce.number().int().positive() }) }), async (req, res) => {
   await contactService.unlinkFromJob(req.valid.params.id, req.valid.params.contactId);
   res.status(204).end();

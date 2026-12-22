@@ -49,6 +49,16 @@ function createTargetingLimiter({ perMinute, perHour }) {
   return [rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'targeting-minute' }), rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'targeting-hour' })];
 }
 
+/** Bulk review and bulk shortlist of a job's people (M7.5): each call can touch up to 100 people. */
+export const PEOPLE_BULK_LIMIT = Object.freeze({ perMinute: 20, perHour: 200 });
+const PEOPLE_BULK_PATH = /^\/jobs\/[^/]+\/contacts\/(review|selection)\/?$/;
+function createPeopleBulkLimiter({ perMinute, perHour }) {
+  const message = { error: { code: 'RATE_LIMITED', message: 'Too many bulk changes. Wait a minute before trying again.' } };
+  const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'people-bulk', validate: { xForwardedForHeader: false }, message };
+  const skip = (req) => !(req.method === 'POST' && PEOPLE_BULK_PATH.test(req.path));
+  return [rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'people-bulk-minute' }), rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'people-bulk-hour' })];
+}
+
 function createDiscoveryRunLimiter({ perMinute, perHour }) {
   const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };
   const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'discovery-runs', validate: { xForwardedForHeader: false }, message };
@@ -69,6 +79,7 @@ function createDiscoveryRunLimiter({ perMinute, perHour }) {
  *   discoveryRunLimit — { perMinute, perHour } for manual discovery runs (default DISCOVERY_RUN_LIMIT).
  *   providerActionLimit — { perMinute, perHour } for per-contact provider actions (default PROVIDER_ACTION_LIMIT).
  *   targetingLimit — { perMinute, perHour } for targeting edits (default TARGETING_EDIT_LIMIT).
+ *   peopleBulkLimit — { perMinute, perHour } for bulk review / shortlist of a job's people (default PEOPLE_BULK_LIMIT).
  */
 export function createApp({
   allowedHosts = env.ALLOWED_HOST_LIST,
@@ -84,6 +95,7 @@ export function createApp({
   discoveryRunLimit = DISCOVERY_RUN_LIMIT,
   providerActionLimit = PROVIDER_ACTION_LIMIT,
   targetingLimit = TARGETING_EDIT_LIMIT,
+  peopleBulkLimit = PEOPLE_BULK_LIMIT,
 } = {}) {
   // Fail closed: production, or any non-local host, must have sign-in AND a proxy credential (env.js also refuses to start).
   if (accessRequired({ production, allowedHosts })) {
@@ -93,7 +105,7 @@ export function createApp({
   const sessionAuth = auth ? createSessionAuth({ config: auth, secureCookies: production || allowedHosts.length > 0, clientOrigin, storeFile: sessionFile, now, loginLimit }) : null;
 
   const app = express();
-  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit), ...createTargetingLimiter(targetingLimit)];
+  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit), ...createTargetingLimiter(targetingLimit), ...createPeopleBulkLimiter(peopleBulkLimit)];
   app.disable('x-powered-by');
   // Forwarded headers (X-Forwarded-For etc.) are never trusted: behind the tunnel every request shares one rate-limit
   // bucket, which is stricter, and nothing a caller sends can change how it is identified.

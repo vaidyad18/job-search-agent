@@ -182,7 +182,7 @@ describe('people list', () => {
       designation: 'Engineering Manager',
       role_level: 'engineering_manager',
       priority: 1,
-      relevance_score: 0.82,
+      relevance_score: 82, // 0–100 since M7.5
       confidence_score: 0.9,
       relevance_reason: 'Engineering manager — likely owns hiring',
       linkedin_url: 'https://www.linkedin.com/in/asha',

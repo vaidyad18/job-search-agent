@@ -71,3 +71,45 @@ describe('paid providers (M7.3)', () => {
     expect(DELIVERABILITY.deliverable.hint).toMatch(/does not make the email sendable/);
   });
 });
+
+describe('M7.5 gating on the client', async () => {
+  const { withAcknowledgement, acknowledgementQuestion, needsAcknowledgement, skippedSummary } = await import('../contactReview.js');
+  const { rankPeople } = await import('../homeFlow.js');
+  const gated = { code: 'ACKNOWLEDGEMENT_REQUIRED', details: { reasons: ['weak_identity', 'possibly_former'] } };
+
+  it('asks you before an acknowledged approval, and retries only if you agree', async () => {
+    const calls = [];
+    const call = async ({ acknowledge }) => {
+      calls.push(acknowledge);
+      if (!acknowledge) throw gated;
+      return { ok: true };
+    };
+    expect(await withAcknowledgement(call, { name: 'Sam Lee', confirm: () => false })).toBeNull();
+    expect(calls).toEqual([false]);
+    let asked = '';
+    expect(await withAcknowledgement(call, { name: 'Sam Lee', confirm: (q) => ((asked = q), true) })).toEqual({ ok: true });
+    expect(calls).toEqual([false, false, true]);
+    expect(asked).toMatch(/Sam Lee.*weak identity.*may no longer work at the company/s);
+    expect(asked).toMatch(/recorded/);
+  });
+
+  it('never asks or retries for other errors, and passes a normal approval straight through', async () => {
+    const confirmed = [];
+    await expect(withAcknowledgement(async () => Promise.reject({ code: 'NOT_FOUND' }), { confirm: () => confirmed.push(1) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await withAcknowledgement(async () => 'done', { confirm: () => confirmed.push(1) })).toBe('done');
+    expect(confirmed).toEqual([]);
+    expect(needsAcknowledgement(gated)).toBe(true);
+    expect(acknowledgementQuestion({ code: 'ACKNOWLEDGEMENT_REQUIRED', details: { reasons: ['former'] } }, { action: 'shortlist' })).toMatch(/^Check before you shortlist this person: they no longer work at the company\.[\s\S]*Shortlist anyway\?/);
+  });
+
+  it('summarises people a bulk action skipped', () => {
+    expect(skippedSummary([])).toBeNull();
+    expect(skippedSummary([{ contact_id: 2 }, { contact_id: 9 }], new Map([[2, { full_name: 'Ana Gomez' }]]))).toBe('Skipped 2 (needs your individual check: weak identity or may have left the company): Ana Gomez, #9');
+  });
+
+  it('keeps the server order (identity, then employment, then relevance) when it is given', () => {
+    const p = (id, rank, priority, relevance_score) => ({ id, rank, priority, relevance_score, full_name: `P${id}`, excluded: false });
+    expect(rankPeople([p(1, 3, 1, 99), p(2, 1, 4, 10), p(3, 2, 2, 50)]).people.map((x) => x.id)).toEqual([2, 3, 1]);
+    expect(rankPeople([p(1, null, 2, 90), p(2, null, 1, 10)]).people.map((x) => x.id)).toEqual([2, 1]); // no rank: role priority
+  });
+});

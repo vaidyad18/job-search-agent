@@ -106,6 +106,7 @@ describe('people_search_runs migration', () => {
     expect(fks.map((f) => f.table).sort()).toEqual(['jobs', 'tasks']);
 
     // Backfill: a contact you added yourself → manual; a discovered one → discovery.
+    await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3
     await db().migrate.down(); // M7.2
@@ -119,6 +120,7 @@ describe('people_search_runs migration', () => {
     const rows = await db()('job_contacts').orderBy('contact_id');
     expect(rows.map((r) => [r.contact_id, r.link_source])).toEqual([[cMan, 'manual'], [cDisc, 'discovery']]);
     // Reversible, existing data untouched.
+    await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down(); // M7.4 (people targeting)
     await db().migrate.down(); // M7.3
     await db().migrate.down(); // M7.2

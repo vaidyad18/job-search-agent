@@ -10,7 +10,7 @@ const COLS = 'md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.6fr)_minmax(0,1fr
 const COLS_SELECT = 'md:grid md:grid-cols-[1.5rem_minmax(0,2.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_7.5rem] md:items-start md:gap-4';
 
 function Relevance({ score, confidence }) {
-  const pct = Math.round((score || 0) * 100);
+  const pct = Math.round(Math.max(0, Math.min(100, score || 0))); // 0–100 (M7.5)
   const conf = confidenceLabel(confidence);
   return (
     <div title={`Relevance to this job: ${pct}%`}>

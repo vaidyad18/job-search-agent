@@ -11,7 +11,7 @@ export const ReviewBadge = ({ status }) => <Badge tone={REVIEW[status]?.tone}>{R
 
 /** Simple bar for 0..1 scores. */
 export function ScoreBar({ value, label }) {
-  const pct = Math.round((value || 0) * 100);
+  const pct = Math.round(Math.max(0, Math.min(100, value || 0))); // relevance is 0–100 (M7.5)
   return (
     <div className="flex items-center gap-2" title={`${label}: ${pct}%`}>
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">

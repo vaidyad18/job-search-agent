@@ -3,7 +3,7 @@ import { api } from './helpers.js';
 import { __setHttpTestDoubles } from '../src/utils/http.js';
 import { getAiProvider } from '../src/ai/index.js';
 import { classifyRole } from '../src/services/contacts/roles.js';
-import { scoreContact } from '../src/services/contacts/ranking.js';
+import { jobRelevance } from '../src/services/contacts/scoring/relevance.js';
 
 function fakeFetch(routes) {
   const calls = [];
@@ -36,7 +36,7 @@ describe('manual contacts', () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ verification_status: 'user_provided', email_status: 'user_confirmed', review_status: 'approved', role_category: 'engineering_manager', role_level: 'engineering_manager', email: 'rahul@acme.com', can_email: true });
     expect(res.body.sources[0].source_type).toBe('manual');
-    expect(res.body.jobs[0].relevance_score).toBeGreaterThan(0.8);
+    expect(res.body.jobs[0].relevance_score).toBeGreaterThan(50); // 0–100 since M7.5
   });
 
   it('blocks duplicates by LinkedIn/email and warns on same name', async () => {
@@ -170,9 +170,10 @@ describe('roles and ranking', () => {
   });
   it('scores team/skill overlap higher', () => {
     const job = { title: 'Backend Engineer', department: 'Platform', required_skills: ['Node.js'] };
-    const a = scoreContact({ role_category: 'engineer', designation: 'Software Engineer, Platform', notes: 'Node.js' }, job, [{ source_type: 'github' }]);
-    const b = scoreContact({ role_category: 'engineer', designation: 'Software Engineer, Mobile' }, job, []);
-    expect(a.relevance_score).toBeGreaterThan(b.relevance_score);
-    expect(a.relevance_reason).toMatch(/platform/);
+    const targeting = { teams: ['Platform'], departments: [], roles: [], locations: [], location_mode: 'any' };
+    const a = jobRelevance({ contact: { designation: 'Software Engineer, Platform', notes: 'Node.js' }, job, targeting });
+    const b = jobRelevance({ contact: { designation: 'Software Engineer, Mobile' }, job, targeting });
+    expect(a.score).toBeGreaterThan(b.score);
+    expect(a.reason).toMatch(/Platform/);
   });
 });

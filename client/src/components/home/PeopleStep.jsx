@@ -11,6 +11,7 @@ import { panelUrl } from '../layout/navigation.js';
 import { aiRankAvailability, clearSearchMark, defaultDiscoverySources, markSearchStarted, peopleCounts, rankPeople, searchMaybeRunning, unavailableSources } from '../../lib/homeFlow.js';
 import { MAX_BATCH, ROLE_GROUPS, filterPeople, recipientState, selectableIds, unsentDrafts } from '../../lib/outreachFlow.js';
 import { cn } from '../../lib/cn.js';
+import { skippedSummary } from '../../lib/contactReview.js';
 
 const TONES = [
   { id: 'professional', label: 'Professional' },
@@ -242,8 +243,18 @@ export default function PeopleStep({ jobId, autoDiscover, onAutoDiscoverConsumed
     setDraftError(null);
     try {
       const byId = new Map(ranked.people.map((p) => [p.id, p]));
-      for (const id of ids) if (byId.get(id)?.review_status !== 'approved') await contactsApi.review(id, 'approved');
-      const res = await campaignsApi.prepare(jobId, { contact_ids: ids, channels: { linkedin: false, email: true }, tone });
+      // M7.5: picking people is a bulk approval, so the server skips anyone with weak identity or who may have left
+      // the company; approve those one at a time (with an explicit check) on the Discover page.
+      const toApprove = ids.filter((id) => byId.get(id)?.review_status !== 'approved');
+      let ready = ids;
+      if (toApprove.length) {
+        const { skipped } = await contactsApi.bulkReview(jobId, toApprove, 'approved');
+        const skippedIds = new Set(skipped.map((x) => x.contact_id));
+        ready = ids.filter((id) => !skippedIds.has(id));
+        if (skipped.length) setDraftError(skippedSummary(skipped, byId));
+      }
+      if (!ready.length) return;
+      const res = await campaignsApi.prepare(jobId, { contact_ids: ready, channels: { linkedin: false, email: true }, tone });
       onDrafted?.(res);
     } catch (err) {
       setDraftError(err.message);

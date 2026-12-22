@@ -5,6 +5,7 @@ import { AsyncBoundary, Card, EmptyState } from '../../components/ui/index.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { contactsApi } from '../../api/contacts.js';
+import { withAcknowledgement } from '../../lib/contactReview.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { REVIEW } from '../../lib/constants.js';
 import ContactRow from './ContactRow.jsx';
@@ -18,8 +19,8 @@ export default function ContactsPage() {
 
   async function onReview(c, status) {
     try {
-      const updated = await contactsApi.review(c.id, status);
-      state.setData((list) => list.map((x) => (x.id === c.id ? { ...x, ...updated } : x)));
+      const updated = await withAcknowledgement(({ acknowledge }) => contactsApi.review(c.id, status, { acknowledge }), { name: c.full_name });
+      if (updated) state.setData((list) => list.map((x) => (x.id === c.id ? { ...x, ...updated } : x)));
     } catch (err) {
       toast.error(err.message);
     }

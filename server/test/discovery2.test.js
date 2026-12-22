@@ -96,7 +96,9 @@ describe('LinkedIn profiles via search', () => {
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], include_excluded: true });
     const cto = res.body.contacts.linked.find((c) => c.full_name === 'John Boss');
     expect(cto).toMatchObject({ role_level: 'executive', excluded: true });
-    expect(cto.relevance_score).toBeLessThan(0.2);
+    // M7.5: relevance is 0–100; a role the job's targeting leaves out gets no role points.
+    expect(cto.relevance_score).toBeLessThan(30);
+    expect(cto.relevance.components.find((c) => c.key === 'role')).toMatchObject({ points: 0, status: 'mismatch' });
   });
 
   it('re-discovery merges without duplicates and never downgrades a confirmed contact', async () => {

@@ -8,6 +8,7 @@ import ProviderActionModal from '../../components/shared/ProviderActionModal.jsx
 import { VerificationBadge, ReviewBadge, ScoreBar, EmailBadge } from '../../components/shared/ContactBits.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
+import { withAcknowledgement } from '../../lib/contactReview.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { formatDate, humanize } from '../../lib/format.js';
@@ -35,7 +36,8 @@ export default function ContactDetailPage() {
 
   async function review(status) {
     try {
-      state.setData(await contactsApi.review(contactId, status));
+      const updated = await withAcknowledgement(({ acknowledge }) => contactsApi.review(contactId, status, { acknowledge }), { name: state.data?.full_name });
+      if (updated) state.setData(updated);
     } catch (err) {
       toast.error(err.message);
     }

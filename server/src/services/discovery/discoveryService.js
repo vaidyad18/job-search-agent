@@ -1,6 +1,5 @@
 import { jobRepository } from '../../repositories/jobRepository.js';
 import { contactService } from '../contacts/contactService.js';
-import { scoreContact } from '../contacts/ranking.js';
 import { DISCOVERY_SOURCES } from './sources/index.js';
 import { search, REMOVED_PROVIDER_MESSAGE } from '../../integrations/search/index.js';
 import { env } from '../../config/env.js';
@@ -89,9 +88,8 @@ export const discoveryService = {
       for (const r of out.contacts) {
         const c = top.find((x) => x.id === r.id);
         if (!c) continue;
-        const rule = scoreContact(c, job, c.sources || []);
-        const blended = Math.round((0.6 * rule.relevance_score + 0.4 * r.relevance) * 100) / 100;
-        await contactService.linkToJob(job.id, c.id, { relevance_score: blended, relevance_reason: r.reason ? `${rule.relevance_reason}. AI: ${r.reason}` : rule.relevance_reason });
+        // Kept as its own component (60% rules + 40% AI); a later recalculation keeps it (M7.5).
+        await contactService.linkToJob(job.id, c.id, { ai: { score: Math.round(Math.max(0, Math.min(1, r.relevance)) * 100), reason: r.reason || null } });
         result.found++;
       }
       result.notes.push(`Re-ranked ${result.found} contact(s) with AI`);

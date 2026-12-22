@@ -8,6 +8,7 @@ import ComposeModal from '../../components/shared/ComposeModal.jsx';
 import { ReviewBadge, EmailBadge, ScoreBar } from '../../components/shared/ContactBits.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
+import { withAcknowledgement } from '../../lib/contactReview.js';
 import { jobsApi } from '../../api/jobs.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
@@ -76,8 +77,8 @@ export default function DiscoverContactsPage() {
   const refresh = async () => setContacts(await contactsApi.forJob(jobId));
   async function review(c, status) {
     try {
-      await contactsApi.review(c.id, status);
-      await refresh();
+      const done = await withAcknowledgement(({ acknowledge }) => contactsApi.review(c.id, status, { acknowledge }), { name: c.full_name });
+      if (done) await refresh();
     } catch (err) {
       toast.error(err.message);
     }

@@ -594,7 +594,7 @@ No critical or high-severity findings. These were reviewed by reading the code a
 | D8 | At most 25 discovery-linked contacts per job in total (not per run) (M7.2). |
 | D9 | Rejected status is preserved so rejected people don't keep reappearing; rejected contacts can be deleted. |
 | D10 | The job's location and team location are the default search context; remote and international jobs stay flexible (M7.4). |
-| — | Weak identity is below 40. Weak-identity and possibly-former people are excluded from bulk approve and bulk shortlist; individual actions need an explicit acknowledgement, which is audit-logged (M7.5/M7.6). |
+| — | Weak identity is below 40. Weak-identity, possibly-former and former people are excluded from bulk approve and bulk shortlist; individual actions need an explicit acknowledgement, which is audit-logged (enforced on the server in M7.5; UI in M7.6). |
 | — | Six separate additive migrations (014 in M7.1; the rest in later sub-milestones). |
 | — | Safeguards: user-confirmed observations are never silently overwritten by automation; repeats from the same source are not independent evidence; backfilled observations are shown as historical; "Delete and forget" keeps only hashed suppression keys; Gmail sending safeguards and the sendable-email statuses are unchanged. |
 
@@ -783,6 +783,144 @@ Duplicates are removed (case and spacing ignored). Email search adds one company
   - Rate limited: `TARGETING_EDIT_LIMIT`, 30 a minute and 300 an hour, in every environment.
 
 **No UI yet:** targeting is available through the API. Editing it in the app belongs with the people panel (M7.6).
+
+### M7.5 Relevance and confidence v2 (implemented 2026-12-22)
+
+Four measures, computed by deterministic rules (no AI), stored separately and never fed into each other:
+
+| Measure | Question | Stored in | Never uses |
+|---|---|---|---|
+| **Identity confidence** 0–100 | Is this a real person, matched correctly? | `contacts.identity_confidence`, `identity_reasons` | relevance, employment, email trust, deliverability |
+| **Current employment** | Do they work at the company now? | `contacts.employment_status`, `employment_confidence`, `employment_reasons`, `employment_checked_at` | relevance, identity, email |
+| **Email trust** | Where does the address come from? | M7.1, unchanged: `email_status` and the email observations | deliverability, relevance, identity |
+| **Job relevance** 0–100 | How useful is this person for this job? | `job_contacts.relevance_score`, `relevance_components` (per job) | identity, employment, email trust, deliverability |
+
+**Migration `20261222000018_contact_scoring`** (additive, reversible):
+- `contacts.employment_reasons`, plus your own mark: `employment_user_status` and `employment_user_marked_at`. There is a cache stamp for the identity and employment scores: `scores_version` and `scores_computed_at`.
+- `contact_sources.match_basis`: `strong`, `name`, `new` or `manual`.
+- `job_contacts` gains:
+  - the relevance cache stamp: `relevance_version`, `relevance_inputs_hash`, `relevance_computed_at`;
+  - the opt-in AI result: `ai_relevance`, `ai_relevance_reason`;
+  - the per-job shortlist: `selection` (`shortlisted` | `skipped` | NULL) and `selection_updated_at`.
+- `relevance_score` is **0–100** from M7.5 (it was 0–1). Older rows have no `relevance_version` and are recomputed on the next read; no stored value is rewritten by the migration.
+
+#### Identity confidence (`services/contacts/scoring/identity.js`)
+
+| Part | Points |
+|---|---|
+| Base: the strongest origin that showed the name | company page or job posting 45 · own profile (self-published) 35 · search snippet 30 · third-party page 25 · email-finder provider 20 · historical (pre-M7) 20 · app label 0 |
+| The name and the company appear together in one source (a company page counts) | +15, once |
+| Each further **independent** source showing the name (distinct source type + website) | +10, at most +20. Repeats, other pages of the same site, and sources attached by name only never count |
+| Strong identifiers | LinkedIn +15 · email: user-confirmed or verified +10, public +5, inferred 0 · GitHub +5. At most +25 |
+| Only one name word | −20 |
+| Another source gives a different name, at least as trusted | −15 |
+| Two different LinkedIn profiles, or two different GitHub users | −20 each |
+| Same-name contacts at the company | −10, or −5 when this contact has a strong identifier |
+| You added the person or typed their name | at least 90 |
+
+- **Levels:** weak below 40, moderate 40–69, strong 70 and above.
+- A team inbox has no identity score (`not_applicable`) and is not gated by identity.
+- Every point is listed in `identity_reasons` as `{ text, points }`.
+
+#### Current employment (`scoring/employment.js`)
+
+- **`former`:** a source says "former", "ex-", "previously at", "used to work", "left" or "alumni" about the company (or the title says "Former …"), and nothing newer places them there.
+  - Confidence: 80.
+  - If an older source placed them at the company: 65.
+- **`possibly_former`:** a source **newer** than the last sighting at the company names another employer ("now at", "currently at", "joined", "moved to"). Confidence: 65.
+- **`current`:**
+  - A company page or the job posting seen within 180 days: 85. Within 365 days: 70.
+  - Otherwise a search snippet or other public source seen within 180 days: 55.
+  - Each further independent source adds 5, up to 95 with a recent company page and 60 without one.
+  - Older contrary evidence caps confidence at 45. A snippet alone is never above 60.
+- **`unknown`:**
+  - no source places them at the company;
+  - only historical (pre-M7) evidence does;
+  - or the last non-company sighting is more than 180 days old ("too old to show current employment").
+- **Recency** is the date the app last observed each source, because a search snippet's own date is unknown.
+- **Your mark** (`POST /api/contacts/:id/employment`, `current` | `former` | `null`) always wins, with confidence 100.
+  - Newer automated evidence is listed beside it ("Newer evidence suggests …; your mark is kept") and never applied over it.
+  - Each mark is written to `audit_log` as `employment_marked`, with from and to.
+
+#### Email trust
+
+- Unchanged: the M7.1 resolver and labels (user-confirmed, verified, public, inferred) and the sendable set.
+- Contact responses add `email_trust: { trust, email_status, sendable, block_reason, deliverability: { status, checked_at, provider, affects_trust: false } }`.
+- Identity confidence and relevance never promote an email. Tests cover a strongly identified person with a public email (still not sendable) and a "deliverable" result (trust unchanged).
+
+#### Job relevance (`scoring/relevance.js`), weights adding up to 100
+
+| Component | Max | Points |
+|---|---|---|
+| Role | 40 | Title contains a target role 40 · same kind of role as a target 34 · otherwise by role: hiring manager 38, EM or tech lead 32, director 26, senior engineer 24, SDE II 20, engineer 18, SDE I 14, **technical recruiter 30** vs recruiter 18, talent acquisition 22 / 14, unclear 4 · a role the job's targeting leaves out (executives, HR, recruiters off; sales always) 0 · not stated 8 |
+| Team | 20 | A target team in their title or department 20 · a source mentions them with it 14 · a specific target department 10 · the job's broad function only 6 · not stated 6 (neutral) · **a different stated team or department −5** |
+| Location | 15 | In a target place 15 · not stated 5 · not used for this job (mode `any`, or remote targets only) 8 · elsewhere: 2 in `signal` mode, **−5 in `filter` mode** |
+| Seniority | 15 | How their level fits the job's level. Senior job: lead 15, director 12, senior 12, peer 8, junior 4. Manager job: director/lead 15, senior 8, peer 5, junior 3. Mid-level job: senior and peer 15, lead 13, junior 10, director 8. Entry job: peer and junior 15, lead and senior 12, director 6. Unknown on either side: 8 (neutral) |
+| Skills | 10 | Distinct required skills named in their title, department, notes or sources: 4 each, at most 10. Each skill counts once, however often it repeats. Generic words (communication, agile, testing, …) never count |
+
+- Missing information gets a neutral share, never zero for "unknown". Only explicit contradictions subtract.
+- Rejected people score 0.
+- **AI (D6):** only with your consent and the interactive "AI ranking" option. The final score is 60% the rule score + 40% the AI's, shown as its own `ai` component, and kept when the score is recalculated. Background runs never call an AI.
+- `relevance_reason` remains, as the matching and contradicting component details joined.
+
+#### Ranking and gating (`scoring/gating.js`, `scoring/approvalGate.js`)
+
+- **Order for a job** (`GET /api/jobs/:id/contacts` returns `rank`; people you rejected always come last):
+  1. solid identity before weak (below 40);
+  2. then current, unknown, possibly former, former;
+  3. then relevance;
+  4. then name.
+  - A highly relevant weak identity never ranks above a solid one. The ranking is per job.
+- **Gated people:** weak identity, `possibly_former` or `former`.
+  - **Bulk** approve (`POST /api/jobs/:id/contacts/review`) and bulk shortlist (`POST /api/jobs/:id/contacts/selection`) skip them and return `skipped: [{ contact_id, reasons, messages }]`.
+  - **Individually,** approving (`POST /api/contacts/:id/review` or `PATCH /api/contacts/:id`) or shortlisting (`POST /api/jobs/:id/contacts/:contactId/selection`) answers `409 ACKNOWLEDGEMENT_REQUIRED` with the reasons, unless the body has `acknowledge: true`.
+  - The acknowledgement is written to `audit_log` (`gated_approve_acknowledged` / `gated_shortlist_acknowledged`) with the reasons and scores, never names or emails.
+  - All of this is enforced on the server. The client asks you to confirm, then retries with `acknowledge: true`. The Home "write emails" step uses the bulk endpoint and lists anyone it skipped.
+- **Other selection rules:** rejected people can't be shortlisted (`CONTACT_REJECTED`). Bulk calls take up to 100 ids, only of that job's linked people (others come back as `not_linked`), and are rate-limited at `PEOPLE_BULK_LIMIT`, 20 a minute and 200 an hour. Skipping someone, or bulk rejecting, is never gated.
+
+#### Same-name and duplicate handling (`contactService.upsertDiscovered`)
+
+- A shared LinkedIn profile, email or GitHub username → the same person (`match_basis: 'strong'`).
+- Otherwise a same-name person is joined only when that is **not uncertain**:
+  - the same source already shows one of them (a re-run);
+  - or exactly one contact at the company has the name, the name has two or more words, no LinkedIn or GitHub of theirs differs, and the roles are not in unrelated families (engineering vs recruiting, HR or sales).
+  - Such a join is recorded as `match_basis: 'name'`. All its observations are kept and shown, and it is never counted as independent agreement.
+- Everything else becomes a **separate** contact. Both carry `possible_duplicates: [{ contact_id, full_name, designation, reason }]`, and same-name contacts lower each other's identity score.
+- A different email alone does not split people, because people often have several addresses: it is kept as a conflicting observation (M7.1).
+- Rejection and "Delete and forget" suppression work as before.
+
+#### Recalculation and caching (`scoring/scoringService.js`)
+
+- **Identity and employment:**
+  - recomputed on every write that changes a contact's evidence (discovery, edits, manual add, provider email, employment mark);
+  - recomputed for same-name siblings when a person with that name is added, renamed or deleted (their stamp is cleared);
+  - otherwise recomputed at most once a day, because recency depends on the date.
+  - Reads (`GET /api/contacts/:id`, `GET /api/jobs/:id/contacts`) recompute only stamps that are missing, outdated or more than 24 hours old. Writes from scoring don't change `updated_at`.
+- **Relevance:**
+  - Each link stores a hash of every input: the person's title, department, location, notes and review status, their source snippets, the job's title, seniority, skills, department and category, the targeting used, and the AI result.
+  - A read recomputes only links whose hash changed, so editing targeting, the job or a person recalculates on the next read, and nothing else is recalculated.
+  - While a discovery run links people it scores them with the run's **targeting snapshot** (M7.4). Afterwards the scores follow the job's current targeting.
+- **Measured** (in-memory SQLite, test container): 300 people with 1,500 observations took 253 ms on first read and 49 ms cached. 1,000 people with 5,000 observations took 594 ms first and 194 ms cached.
+
+#### API additions (existing endpoints extended)
+
+- `GET /api/jobs/:id/contacts`: each linked person gains `identity`, `employment`, `email_trust`, `relevance` (`{ score, components, reason, computed_at, ai_included }`), `gating` (`{ bulk_allowed, requires_acknowledgement, reasons, messages }`), `rank`, `selection` and `possible_duplicates`.
+- `GET /api/contacts/:id` gains the same per-contact measures, and `jobs[].relevance`.
+- New endpoints:
+  - `POST /api/jobs/:id/contacts/review` and `POST /api/jobs/:id/contacts/selection` (bulk);
+  - `POST /api/jobs/:id/contacts/:contactId/selection`;
+  - `POST /api/contacts/:id/employment`.
+- `POST /api/contacts/:id/review` accepts `acknowledge`.
+- All are behind sign-in and CSRF and validated with strict zod schemas.
+
+#### Known limitations
+
+- English phrasing only for "former" and "now at" wording, which is matched next to the company's name. An unusual phrasing is missed, not guessed. A company name that is a common word can produce false matches in snippets.
+- Recency uses when the app saw a source, not when the page was written.
+- Name-only matching can still join two different people who share a full name, have compatible roles, and are the only ones with that name at the company. This is shown as "attached by name only" and the identity score doesn't count it as agreement. There is no merge or split action yet (M7.6).
+- Identity and employment scores in `GET /api/contacts` (the all-contacts list) are the stored values. They are refreshed by the job and detail views, not on every list request.
+- The shortlist exists on the server. Its UI, field-level badges and evidence popovers are M7.6.
+- `contacts.confidence_score` and `job_contacts.confidence_score` (source reliability) are still written for compatibility but superseded by identity confidence.
 
 
 ---

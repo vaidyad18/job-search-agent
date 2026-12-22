@@ -110,7 +110,7 @@ export async function runDiscoverySources(job, { sources: sourceTypes, include_e
       });
       // Link right away, so progress and the cap stay exact even if the run is cancelled or interrupted next.
       for (const id of toLink) {
-        await contactService.linkToJob(job.id, id, null, { linkSource: 'discovery' });
+        await contactService.linkToJob(job.id, id, null, { linkSource: 'discovery', targeting });
         linkedIds.add(id);
         discoveryLinks++;
       }
@@ -136,7 +136,7 @@ export async function runDiscoverySources(job, { sources: sourceTypes, include_e
   }
 
   // Re-score every contact this run touched that is linked to the job (new links were scored when linked).
-  for (const id of touched) if (linkedIds.has(id)) await contactService.linkToJob(job.id, id, null, { linkSource: 'discovery' });
+  for (const id of touched) if (linkedIds.has(id)) await contactService.linkToJob(job.id, id, null, { linkSource: 'discovery', targeting });
   // Explain missing emails for linked contacts no email step looked at.
   const searched = ordered.includes('email_search');
   for (const id of touched) {
