@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Check, ExternalLink, MailCheck, MailSearch, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, MailCheck, MailSearch, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
 import ContactFormModal from '../../components/shared/ContactFormModal.jsx';
 import ProviderActionModal from '../../components/shared/ProviderActionModal.jsx';
-import { VerificationBadge, ReviewBadge, ScoreBar, EmailBadge } from '../../components/shared/ContactBits.jsx';
+import { VerificationBadge, ReviewBadge, EmailBadge } from '../../components/shared/ContactBits.jsx';
+import { MeasureDetails, RelevanceDetails } from '../../components/contacts/Measures.jsx';
+import { PossibleDuplicates } from '../../components/contacts/DuplicateReview.jsx';
+import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
+import { SELECTION, reviewOne } from '../../lib/peopleReview.js';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
-import { withAcknowledgement } from '../../lib/contactReview.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { formatDate, humanize } from '../../lib/format.js';
@@ -34,9 +37,22 @@ export default function ContactDetailPage() {
   const providers = useAsync(() => contactsApi.sources().then((s) => s.providers || []), []);
   const consented = (providers.data || []).filter((p) => p.kind === 'email' && p.key_configured && p.consent);
 
+  const ack = useAcknowledgement();
+  const [marking, setMarking] = useState(null);
+  async function markEmployment(status) {
+    setMarking(status || 'clear');
+    try {
+      state.setData(await contactsApi.markEmployment(contactId, status));
+      toast.success(status ? `Marked as ${status === 'former' ? 'having left the company' : 'still working here'}` : 'Your employment mark was cleared');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setMarking(null);
+    }
+  }
   async function review(status) {
     try {
-      const updated = await withAcknowledgement(({ acknowledge }) => contactsApi.review(contactId, status, { acknowledge }), { name: state.data?.full_name });
+      const updated = await reviewOne(contactsApi, state.data, status, ack.confirm);
       if (updated) state.setData(updated);
     } catch (err) {
       toast.error(err.message);
@@ -61,12 +77,16 @@ export default function ContactDetailPage() {
             description={[c.designation, c.company_name].filter(Boolean).join(' at ')}
             actions={
               <>
-                {c.review_status !== 'approved' && (
+                {c.review_status === 'pending' && (
                   <Button variant="secondary" icon={Check} onClick={() => review('approved')}>
                     Approve
                   </Button>
                 )}
-                {c.review_status !== 'rejected' && (
+                {c.review_status === 'rejected' ? (
+                  <Button variant="secondary" icon={RotateCcw} onClick={() => review('pending')} title="Back to “Needs review”">
+                    Restore
+                  </Button>
+                ) : (
                   <Button variant="ghost" icon={X} onClick={() => review('rejected')}>
                     Reject
                   </Button>
@@ -82,6 +102,18 @@ export default function ContactDetailPage() {
               <ArrowLeft className="size-3" /> Contacts
             </Link>
           </PageHeader>
+          <Card className="mb-6">
+            <CardHeader title="Contact intelligence" description="Four separate measures, each with its own evidence. None of them changes another." />
+            <div className="space-y-3 p-4 sm:p-5">
+              {c.gating?.requires_acknowledgement && c.review_status !== 'rejected' && (
+                <p role="note" className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                  Needs a check before approving or shortlisting: {c.gating.messages.join('; ')}. It won’t be included in bulk actions.
+                </p>
+              )}
+              <MeasureDetails person={c} emailSources={c.fields?.email?.shown?.sources} onMarkEmployment={markEmployment} marking={marking} />
+              <PossibleDuplicates person={c} load={contactsApi.get} />
+            </div>
+          </Card>
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader title="Details" />
@@ -179,14 +211,14 @@ export default function ContactDetailPage() {
                 ) : (
                   <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
                     {c.jobs.map((j) => (
-                      <li key={j.job_id} className="space-y-1 px-5 py-3 text-sm">
-                        <div className="flex items-center justify-between gap-2">
+                      <li key={j.job_id} className="space-y-2 px-5 py-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <Link to={`/jobs/${j.job_id}/discover`} className="font-medium hover:underline">
                             {j.job_title}
                           </Link>
-                          <ScoreBar value={j.relevance_score} label="Relevance" />
+                          {SELECTION[j.selection] && <Badge tone={SELECTION[j.selection].tone}>{SELECTION[j.selection].label}</Badge>}
                         </div>
-                        <p className="text-xs text-zinc-500">{j.relevance_reason}</p>
+                        <RelevanceDetails relevance={j.relevance} />
                       </li>
                     ))}
                   </ul>
@@ -194,6 +226,7 @@ export default function ContactDetailPage() {
               </Card>
             </div>
           </div>
+          {ack.dialog}
           <ProviderActionModal open={!!providerAction} onClose={() => setProviderAction(null)} contact={c} action={providerAction} providers={consented} onDone={(u) => u && state.setData(u)} />
           <ContactFormModal open={editing} onClose={() => setEditing(false)} contact={c} onSaved={(u) => state.setData(u)} />
         </>

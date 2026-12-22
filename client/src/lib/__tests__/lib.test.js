@@ -104,7 +104,9 @@ describe('M7.5 gating on the client', async () => {
 
   it('summarises people a bulk action skipped', () => {
     expect(skippedSummary([])).toBeNull();
-    expect(skippedSummary([{ contact_id: 2 }, { contact_id: 9 }], new Map([[2, { full_name: 'Ana Gomez' }]]))).toBe('Skipped 2 (needs your individual check: weak identity or may have left the company): Ana Gomez, #9');
+    expect(skippedSummary([{ contact_id: 2, reasons: ['former'] }, { contact_id: 9, reasons: ['weak_identity', 'possibly_former'] }], new Map([[2, { full_name: 'Ana Gomez' }]]))).toBe(
+      'Skipped 2 — check them one at a time: Ana Gomez (left the company); #9 (weak identity, may have left the company)'
+    );
   });
 
   it('keeps the server order (identity, then employment, then relevance) when it is given', () => {

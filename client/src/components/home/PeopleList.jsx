@@ -148,6 +148,11 @@ export default function PeopleList({ people, company, selection = null }) {
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     <Badge tone={p.priority === 1 ? 'indigo' : 'gray'}>{ROLE_LEVEL_LABELS[p.role_level] || 'Other'}</Badge>
+                    {p.gating?.requires_acknowledgement && (
+                      <span title={`${p.gating.messages.join('; ')}. Open the contact to check before writing to them.`}>
+                        <Badge tone="amber">Needs a check</Badge>
+                      </span>
+                    )}
                   </div>
                   {p.relevance_reason && <p className="mt-1.5 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">{p.relevance_reason}</p>}
                 </div>

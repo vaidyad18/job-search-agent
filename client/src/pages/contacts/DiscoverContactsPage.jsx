@@ -1,20 +1,20 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Plus, Radar, Users, Link2, ExternalLink, Check, X, Unlink, PenLine, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Plus, Radar, Users, Link2, RefreshCw } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
-import { AsyncBoundary, Badge, Button, Card, CardHeader, EmptyState } from '../../components/ui/index.jsx';
+import { AsyncBoundary, Button, Card, CardHeader, EmptyState } from '../../components/ui/index.jsx';
 import ContactFormModal from '../../components/shared/ContactFormModal.jsx';
 import ComposeModal from '../../components/shared/ComposeModal.jsx';
-import { ReviewBadge, EmailBadge, ScoreBar } from '../../components/shared/ContactBits.jsx';
+import PersonReviewRow from '../../components/contacts/PersonReviewRow.jsx';
+import { BulkActionBar, BulkResult } from '../../components/contacts/BulkActions.jsx';
+import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
-import { withAcknowledgement } from '../../lib/contactReview.js';
+import { STATUS_FILTERS, statusFilter, byServerRank, toggleId, toggleAll, runBulk, setOneSelection, reviewOne, actionErrorMessage } from '../../lib/peopleReview.js';
 import { jobsApi } from '../../api/jobs.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
-import { humanize } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
-import { SOURCE_LABEL, aiRankAvailability } from '../../lib/homeFlow.js';
+import { aiRankAvailability } from '../../lib/homeFlow.js';
 
 const ROLE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -55,6 +55,13 @@ export default function DiscoverContactsPage() {
   const [composing, setComposing] = useState(null);
   const [role, setRole] = useState('all');
   const [flags, setFlags] = useState({ email: false, linkedin: false, excluded: false });
+  const [status, setStatus] = useState('all');
+  const [checked, setChecked] = useState(() => new Set());
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [busy, setBusy] = useState({}); // contact id → the action running for them
+  const [bulkBusy, setBulkBusy] = useState(null);
+  const [bulkResult, setBulkResult] = useState(null);
+  const ack = useAcknowledgement();
   const setContacts = (contacts) => state.setData((d) => ({ ...d, contacts }));
 
   const meta = state.data?.meta;
@@ -75,22 +82,54 @@ export default function DiscoverContactsPage() {
     }
   }
   const refresh = async () => setContacts(await contactsApi.forJob(jobId));
-  async function review(c, status) {
+
+  /** Run one person's action with its own spinner; the list is reloaded so rank, gating and badges stay the server's. */
+  async function act(c, key, fn, success) {
+    setBusy((b) => ({ ...b, [c.id]: key }));
     try {
-      const done = await withAcknowledgement(({ acknowledge }) => contactsApi.review(c.id, status, { acknowledge }), { name: c.full_name });
-      if (done) await refresh();
+      const done = await fn();
+      if (done === null) return; // you declined the acknowledgement: nothing changed
+      await refresh();
+      if (success) toast.success(success);
     } catch (err) {
-      toast.error(err.message);
+      toast.error(actionErrorMessage(err));
+    } finally {
+      setBusy((b) => ({ ...b, [c.id]: undefined }));
+    }
+  }
+  const select = (c, selection) =>
+    act(c, selection ? 'shortlist' : 'unshortlist', () => setOneSelection(contactsApi, jobId, c, selection, ack.confirm), selection ? `${c.full_name} shortlisted` : `${c.full_name} removed from the shortlist`);
+  const review = (c, to) =>
+    act(c, { approved: 'approve', rejected: 'reject', pending: 'restore' }[to], () => reviewOne(contactsApi, c, to, ack.confirm), `${c.full_name} ${{ approved: 'approved', rejected: 'rejected', pending: 'restored to “Needs review”' }[to]}`);
+  const markEmployment = (c, to) =>
+    act(c, `employment:${to || 'clear'}`, () => contactsApi.markEmployment(c.id, to), to ? `Marked ${c.full_name} as ${to === 'former' ? 'having left' : 'still working here'}` : 'Your employment mark was cleared');
+
+  async function bulk(action) {
+    setBulkBusy(action);
+    try {
+      const result = await runBulk(contactsApi, jobId, action, [...checked]);
+      setBulkResult(result);
+      await refresh();
+      setChecked(new Set(result.skipped.map((x) => x.contact_id).filter((id) => byId.has(id)))); // keep the skipped ones ticked, to review one by one
+      toast.success(result.skipped.length ? `${result.message}. See who was skipped and why above the list.` : result.message);
+    } catch (err) {
+      toast.error(actionErrorMessage(err));
+    } finally {
+      setBulkBusy(null);
     }
   }
 
+  const linked = useMemo(() => byServerRank(state.data?.contacts.linked || []), [state.data]);
+  const byId = useMemo(() => new Map(linked.map((c) => [c.id, c])), [linked]);
   const visible = useMemo(() => {
-    const list = state.data?.contacts.linked || [];
     const f = ROLE_FILTERS.find((x) => x.key === role);
-    return list.filter(
-      (c) => (!c.excluded || flags.excluded) && (!f.levels || f.levels.includes(c.role_level)) && (!flags.email || c.email) && (!flags.linkedin || c.linkedin_url)
+    const st = statusFilter(status);
+    return linked.filter(
+      (c) => (!c.excluded || flags.excluded) && (!f.levels || f.levels.includes(c.role_level)) && (!flags.email || c.email) && (!flags.linkedin || c.linkedin_url) && st.test(c)
     );
-  }, [state.data, role, flags]);
+  }, [linked, role, flags, status]);
+  const visibleIds = visible.map((c) => c.id);
+  const allChecked = visibleIds.length > 0 && visibleIds.every((id) => checked.has(id));
 
   return (
     <AsyncBoundary state={state}>
@@ -129,93 +168,51 @@ export default function DiscoverContactsPage() {
                   Show excluded roles
                 </Chip>
               </div>
+              <div className="flex flex-wrap gap-1.5" aria-label="Review status">
+                {STATUS_FILTERS.map((f) => (
+                  <Chip key={f.key} active={status === f.key} onClick={() => setStatus(f.key)}>
+                    {f.label} ({linked.filter(f.test).length})
+                  </Chip>
+                ))}
+              </div>
 
               <Card>
                 <CardHeader
-                  title={`Contacts for this job (${visible.length}${visible.length !== contacts.linked.length ? ` of ${contacts.linked.length}` : ''})`}
-                  description="Ranked by relevance to this role. Only approved contacts with a verified or confirmed email can be emailed."
+                  title={`People for this job (${visible.length}${visible.length !== linked.length ? ` of ${linked.length}` : ''})`}
+                  description="Ranked by identity first, then employment, then relevance to this job; rejected people last. Expand a person to see why. Only approved people with a verified or confirmed email can be emailed."
                 />
+                <BulkActionBar count={checked.size} busy={bulkBusy} onAction={bulk} onClear={() => setChecked(new Set())} />
+                <BulkResult result={bulkResult} byId={byId} onDismiss={() => setBulkResult(null)} />
                 {visible.length === 0 ? (
-                  <EmptyState icon={Users} title={contacts.linked.length ? 'No contacts match these filters' : 'No contacts yet'} description="Run discovery, or add people you found on LinkedIn yourself." />
+                  <EmptyState icon={Users} title={linked.length ? 'No one matches these filters' : 'No contacts yet'} description={linked.length ? 'Try another filter.' : 'Run discovery, or add people you found on LinkedIn yourself.'} />
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[46rem] text-sm">
-                      <thead className="border-b border-zinc-200 text-left text-xs text-zinc-500 dark:border-zinc-800">
-                        <tr>
-                          <th className="px-4 py-2.5 font-medium">Person</th>
-                          <th className="px-3 py-2.5 font-medium">LinkedIn</th>
-                          <th className="px-3 py-2.5 font-medium">Email</th>
-                          <th className="px-3 py-2.5 font-medium">Source</th>
-                          <th className="px-3 py-2.5 font-medium">Relevance</th>
-                          <th className="px-4 py-2.5 text-right font-medium">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                        {visible.map((c) => (
-                          <tr key={c.id} className={cn('align-top', c.excluded && 'opacity-60')}>
-                            <td className="max-w-64 px-4 py-3">
-                              <Link to={`/contacts/${c.id}`} className="font-medium hover:underline">
-                                {c.full_name}
-                              </Link>
-                              <div className="text-xs text-zinc-500">{c.designation || 'No designation'}</div>
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                <Badge tone={c.priority === 1 ? 'indigo' : c.excluded ? 'red' : 'gray'}>{ROLE_LEVEL_LABELS[c.role_level] || 'Other'}</Badge>
-                                <ReviewBadge status={c.review_status} />
-                              </div>
-                              {c.relevance_reason && <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400">{c.relevance_reason}</p>}
-                            </td>
-                            <td className="px-3 py-3">
-                              {c.linkedin_url ? (
-                                <a href={c.linkedin_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-400">
-                                  <ExternalLink className="size-3" /> Profile
-                                </a>
-                              ) : (
-                                <span className="text-zinc-400">—</span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3">
-                              {c.email ? (
-                                <>
-                                  <div className="max-w-44 truncate" title={c.email}>{c.email}</div>
-                                  <EmailBadge status={c.email_status} />
-                                </>
-                              ) : (
-                                <span className="block max-w-44 text-xs text-zinc-400" title={c.email_search_note || ''}>
-                                  {c.email_search_note || 'Not searched yet'}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-xs">
-                              {(c.sources || []).map((s, i) =>
-                                s.source_url ? (
-                                  <a key={i} href={s.source_url} target="_blank" rel="noopener noreferrer" className="block hover:underline" title={s.evidence_snippet || ''}>
-                                    {SOURCE_LABEL[s.source_type] || humanize(s.source_type)}
-                                  </a>
-                                ) : (
-                                  <span key={i} className="block">
-                                    {SOURCE_LABEL[s.source_type] || humanize(s.source_type)}
-                                  </span>
-                                )
-                              )}
-                            </td>
-                            <td className="px-3 py-3">
-                              <ScoreBar value={c.relevance_score} label="Relevance" />
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex justify-end gap-1">
-                                {c.review_status !== 'rejected' && (
-                                  <Button size="sm" icon={PenLine} onClick={() => setComposing(c)} aria-label="Write message" title="Write message" />
-                                )}
-                                {c.review_status !== 'approved' && <Button size="sm" variant="secondary" icon={Check} onClick={() => review(c, 'approved')} aria-label="Approve" title="Approve" />}
-                                {c.review_status !== 'rejected' && <Button size="sm" variant="ghost" icon={X} onClick={() => review(c, 'rejected')} aria-label="Reject" title="Reject" />}
-                                <Button size="sm" variant="ghost" icon={Unlink} onClick={async () => (await contactsApi.unlink(jobId, c.id), refresh())} aria-label="Remove from job" title="Remove from this job" />
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <>
+                    <label className="flex items-center gap-2 border-b border-zinc-200 px-4 py-2 text-xs text-zinc-600 sm:px-5 dark:border-zinc-800 dark:text-zinc-400">
+                      <input type="checkbox" className="size-4 rounded accent-indigo-600" checked={allChecked} onChange={() => setChecked((cur) => toggleAll(cur, visibleIds))} />
+                      Select all shown ({visibleIds.length})
+                    </label>
+                    <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {visible.map((c) => (
+                        <PersonReviewRow
+                          key={c.id}
+                          person={c}
+                          company={job.company_name}
+                          jobTitle={job.title}
+                          selected={checked.has(c.id)}
+                          onToggleSelect={(id) => setChecked((cur) => toggleId(cur, id))}
+                          expanded={expanded.has(c.id)}
+                          onToggleExpand={(id) => setExpanded((cur) => toggleId(cur, id))}
+                          busy={busy[c.id]}
+                          onSelection={select}
+                          onReview={review}
+                          onMarkEmployment={markEmployment}
+                          onCompose={setComposing}
+                          onUnlink={(p) => act(p, 'unlink', () => contactsApi.unlink(jobId, p.id), `${p.full_name} removed from this job`)}
+                          loadContact={contactsApi.get}
+                        />
+                      ))}
+                    </ul>
+                  </>
                 )}
               </Card>
 
@@ -304,6 +301,7 @@ export default function DiscoverContactsPage() {
               )}
             </div>
           </div>
+          {ack.dialog}
           <ComposeModal open={!!composing} onClose={() => setComposing(null)} job={job} contact={composing} />
           <ContactFormModal open={adding} onClose={() => setAdding(false)} companyId={job.company_id} jobId={job.id} onSaved={refresh} />
         </>
