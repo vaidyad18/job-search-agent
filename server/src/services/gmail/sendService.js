@@ -9,6 +9,7 @@ import { settingsService } from '../settings/settingsService.js';
 import { emailEligibility } from '../contacts/contactService.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 import { logger } from '../../config/logger.js';
+import { emailSendingEnabled } from './sendingSwitch.js';
 
 /**
  * The single path through which any email leaves the app.
@@ -17,6 +18,10 @@ import { logger } from '../../config/logger.js';
  * (key released so the user can retry), or an unknown outcome (row stays "sending" — never auto-retried).
  */
 export async function sendTrackedEmail({ outreach, followupId = null, subject, body, idempotencyKey, threadId = null }) {
+  // Checked first: with sending off, nothing is reserved, recorded or sent.
+  if (!emailSendingEnabled()) {
+    throw new AppError(503, 'Email sending is turned off on this server (EMAIL_SENDING=disabled). Nothing was sent.', { code: 'EMAIL_SENDING_DISABLED' });
+  }
   const contact = await contactRepository.findById(outreach.contact_id);
   const elig = emailEligibility(contact);
   if (!elig.can_email) throw new AppError(422, `Can't email this contact: ${elig.email_block_reason}`, { code: 'CONTACT_NOT_ELIGIBLE' });

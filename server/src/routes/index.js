@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getDb } from '../db/connection.js';
 import { integrationStatus } from '../config/env.js';
+import { aiHealth } from '../ai/index.js';
 import settingsRoutes from './settings.js';
 import dashboardRoutes from './dashboard.js';
 import profileRoutes from './profile.js';
@@ -13,6 +14,10 @@ import { jobCampaignRoutes, campaignContactRoutes } from './campaigns.js';
 import { discoveryService } from '../services/discovery/discoveryService.js';
 import companyRoutes from './companies.js';
 import applicationRoutes, { interviewRoutes } from './applications.js';
+import taskRoutes from './tasks.js';
+import jobFeedRoutes from './jobFeed.js';
+import jobDiscoveryRoutes from './jobDiscovery.js';
+import peopleRunRoutes from './peopleRuns.js';
 
 const router = Router();
 
@@ -22,6 +27,8 @@ router.get('/health', async (_req, res) => {
 });
 
 router.get('/integrations/status', (_req, res) => res.json(integrationStatus()));
+// AI provider reachability and model availability (no secrets; no generation request is made).
+router.get('/system/ai/health', async (_req, res) => res.json(await aiHealth()));
 
 router.use('/settings', settingsRoutes);
 router.use('/dashboard', dashboardRoutes);
@@ -33,9 +40,13 @@ router.use('/contacts', contactRoutes);
 router.use('/outreach', outreachRoutes);
 router.use('/gmail', gmailRoutes);
 router.use('/followups', followupRoutes);
-router.get('/discovery/sources', (_req, res) => res.json(discoveryService.sources()));
+router.get('/discovery/sources', async (_req, res) => res.json(await discoveryService.sourcesWithConsent()));
 router.use('/companies', companyRoutes);
 router.use('/applications', applicationRoutes);
 router.use('/interviews', interviewRoutes);
+router.use('/tasks', taskRoutes);
+router.use('/job-feed', jobFeedRoutes);
+router.use('/job-discovery', jobDiscoveryRoutes);
+router.use('/people-runs', peopleRunRoutes);
 
 export default router;

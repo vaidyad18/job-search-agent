@@ -8,11 +8,13 @@ import ComposeModal from '../../components/shared/ComposeModal.jsx';
 import { ReviewBadge, EmailBadge, ScoreBar } from '../../components/shared/ContactBits.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
+import { withAcknowledgement } from '../../lib/contactReview.js';
 import { jobsApi } from '../../api/jobs.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
+import { SOURCE_LABEL, aiRankAvailability } from '../../lib/homeFlow.js';
 
 const ROLE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -23,7 +25,6 @@ const ROLE_FILTERS = [
   { key: 'sde1', label: 'SDE I', levels: ['engineer_i'] },
   { key: 'recruiters', label: 'Recruiters', levels: ['recruiter', 'talent_acquisition'] },
 ];
-const SOURCE_LABEL = { search_api: 'Web search', team_page: 'Team page', job_posting: 'Job posting', github: 'GitHub', blog: 'Eng. blog', manual: 'Manual', company_website: 'Website' };
 
 function Chip({ active, onClick, children }) {
   return (
@@ -47,7 +48,7 @@ export default function DiscoverContactsPage() {
     return { job, contacts, meta };
   }, [jobId]);
   const [selected, setSelected] = useState(null);
-  const [opts, setOpts] = useState({ include_excluded: false, email_lookup: false, ai_rank: true });
+  const [opts, setOpts] = useState({ include_excluded: false, ai_rank: false });
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -76,8 +77,8 @@ export default function DiscoverContactsPage() {
   const refresh = async () => setContacts(await contactsApi.forJob(jobId));
   async function review(c, status) {
     try {
-      await contactsApi.review(c.id, status);
-      await refresh();
+      const done = await withAcknowledgement(({ acknowledge }) => contactsApi.review(c.id, status, { acknowledge }), { name: c.full_name });
+      if (done) await refresh();
     } catch (err) {
       toast.error(err.message);
     }
@@ -255,20 +256,16 @@ export default function DiscoverContactsPage() {
                   ))}
                   <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
                     <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={opts.ai_rank && meta.ai.configured} disabled={!meta.ai.configured} onChange={(e) => setOpts((o) => ({ ...o, ai_rank: e.target.checked }))} />
-                      <span>AI relevance ranking{!meta.ai.configured && <span className="block text-xs text-zinc-500">AI not configured</span>}</span>
-                    </label>
-                    <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={opts.email_lookup} disabled={!meta.email_lookup.configured} onChange={(e) => setOpts((o) => ({ ...o, email_lookup: e.target.checked }))} />
+                      <input type="checkbox" className="mt-1" checked={opts.ai_rank && aiRankAvailability(meta).available} disabled={!aiRankAvailability(meta).available} onChange={(e) => setOpts((o) => ({ ...o, ai_rank: e.target.checked }))} />
                       <span>
-                        Email-finder providers (optional)
-                        <span className="block text-xs text-zinc-500">
-                          {meta.email_lookup.configured
-                            ? `${meta.email_lookup.providers.filter((p) => p.configured).map((p) => p.label).join(', ')} · uses credits; top 5 without email`
-                            : 'Not configured — public email search still runs'}
-                        </span>
+                        AI relevance ranking
+                        {aiRankAvailability(meta).reason && <span className="block text-xs text-zinc-500">{aiRankAvailability(meta).reason}</span>}
                       </span>
                     </label>
+                    <p className="text-xs text-zinc-500">
+                      Hunter and Tomba never run during discovery: open a contact and use “Find email” (needs the provider’s consent in Settings).
+                      {meta.search?.message ? ` ${meta.search.message}` : ''}
+                    </p>
                     <label className="flex items-start gap-2">
                       <input type="checkbox" className="mt-1" checked={opts.include_excluded} onChange={(e) => setOpts((o) => ({ ...o, include_excluded: e.target.checked }))} />
                       <span>Include executives, HR & sales</span>

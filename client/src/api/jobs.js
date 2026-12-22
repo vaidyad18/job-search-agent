@@ -10,6 +10,7 @@ export const jobsApi = {
   create: (data) => unwrap(http.post('/jobs', data)),
   update: (id, data) => unwrap(http.patch(`/jobs/${id}`, data)),
   remove: (id) => unwrap(http.delete(`/jobs/${id}`)),
+  addDescription: (id, description) => unwrap(http.post(`/jobs/${id}/description`, { description }, { timeout: 120_000 })),
   application: (id) => unwrap(http.get(`/jobs/${id}/application`)),
 };
 

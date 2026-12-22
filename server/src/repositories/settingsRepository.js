@@ -6,6 +6,16 @@ export const settingsRepository = {
     return Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
   },
 
+  async get(key, db = getDb()) {
+    const row = await db('user_settings').where({ key }).first('value');
+    if (!row) return null;
+    try {
+      return JSON.parse(row.value);
+    } catch {
+      return null;
+    }
+  },
+
   async setMany(entries, db = getDb()) {
     const rows = Object.entries(entries).map(([key, value]) => ({ key, value: JSON.stringify(value), updated_at: db.fn.now() }));
     if (!rows.length) return;

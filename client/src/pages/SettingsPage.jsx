@@ -6,6 +6,10 @@ import { useAsync } from '../hooks/useAsync.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { systemApi } from '../api/system.js';
 import GmailCard from '../components/shared/GmailCard.jsx';
+import AiProviderCard from '../components/shared/AiProviderCard.jsx';
+import BackgroundTasksCard from '../components/shared/BackgroundTasksCard.jsx';
+import DiscoveryPreferencesCard from '../components/discovery/DiscoveryPreferencesCard.jsx';
+import PaidProvidersCard from '../components/shared/PaidProvidersCard.jsx';
 
 function StatusRow({ label, ok, detail }) {
   return (
@@ -45,6 +49,7 @@ function PreferencesForm({ initial, onSaved }) {
         default_tone: form.default_tone,
         signature: form.signature,
         ai_data_consent: !!form.ai_data_consent,
+        ai_contact_consent: !!form.ai_contact_consent,
         linkedin_note_limit: Number(form.linkedin_note_limit),
         max_followups: Number(form.max_followups),
       });
@@ -101,12 +106,32 @@ function PreferencesForm({ initial, onSaved }) {
             onChange={(e) => setForm((f) => ({ ...f, ai_data_consent: e.target.checked }))}
           />
           <span>
-            <span className="font-medium">Allow sending profile and resume data to the AI provider</span>
+            <span className="font-medium">Allow sending profile and resume data to a cloud AI provider</span>
             <span className="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">
-              Resume extraction and message generation send your profile text (and contacts' public professional details) to the configured AI provider.
-              On Google AI Studio's <strong>free tier</strong>, Google may use prompts and responses to improve its products and human reviewers may read
+              Not needed when the AI runs locally with Ollama: your data stays on this computer. It applies when the provider (or the optional fallback) is
+              a cloud service such as Gemini: resume extraction and message generation then send your profile text (and contacts' public professional
+              details) to it. On Google AI Studio's <strong>free tier</strong>, Google may use prompts and responses to improve its products and human reviewers may read
               them; the paid tier excludes this. Emails and phone numbers are stripped from resume text before it is sent. Leave this off to enter your
               profile manually.
+            </span>
+          </span>
+        </label>
+      </div>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={!!form.ai_contact_consent}
+            onChange={(e) => setForm((f) => ({ ...f, ai_contact_consent: e.target.checked }))}
+          />
+          <span>
+            <span className="font-medium">Allow AI processing of contact data during people discovery</span>
+            <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">
+              Off by default. When on, discovery sends the text of public pages it reads (job postings, team pages, articles), which contain people&rsquo;s names
+              and titles, to your AI provider to find names, and, for the optional relevance ranking, contacts&rsquo; titles, departments, locations and short source
+              snippets (which can include names). This applies to local and cloud providers alike. When it is off, names come only from structured page
+              data and ranking stays rule-based.
             </span>
           </span>
         </label>
@@ -131,7 +156,11 @@ export default function SettingsPage() {
           <CardHeader title="Preferences" />
           <AsyncBoundary state={settings}>{(s) => <PreferencesForm initial={s} onSaved={settings.setData} />}</AsyncBoundary>
         </Card>
+        <AiProviderCard />
         <GmailCard />
+        <DiscoveryPreferencesCard />
+        <PaidProvidersCard />
+        <BackgroundTasksCard />
         <Card>
           <CardHeader title="Integrations" description="Configured through the .env file. Secret values are never shown here." />
           <div className="divide-y divide-zinc-200 px-5 dark:divide-zinc-800">
@@ -141,8 +170,8 @@ export default function SettingsPage() {
                   <StatusRow label="AI provider" ok={i.ai.configured} detail={`${i.ai.provider} · ${i.ai.model}`} />
                   <StatusRow label="Google OAuth (Gmail)" ok={i.google.configured} detail="Client ID and secret in .env" />
                   <StatusRow label="Web search provider" ok={i.search.configured} detail={`${i.search.provider} · finds public LinkedIn profiles, talks and publications`} />
-                  <StatusRow label="Email finder: Hunter.io" ok={i.hunter.configured} detail="Optional — public email search works without it" />
-                  <StatusRow label="Email finder: Tomba.io" ok={i.tomba.configured} detail="Optional alternative provider" />
+                  <StatusRow label="Email finder: Hunter.io" ok={i.hunter.configured} detail="Optional — also needs its consent under Paid providers" />
+                  <StatusRow label="Email finder: Tomba.io" ok={i.tomba.configured} detail="Optional — also needs its consent under Paid providers" />
                   <StatusRow label="GitHub token" ok={i.github.tokenConfigured} detail="Optional: raises GitHub API rate limit" />
                   <StatusRow label="Token encryption key" ok={i.encryption.configured} detail="Required before connecting Gmail" />
                 </>

@@ -9,6 +9,8 @@ export function createMockProvider() {
     name: 'mock',
     model: 'mock',
     configured: true,
+    local: false, // behaves like a cloud provider so consent rules are exercised in tests
+    maxInputChars: 30000,
     calls,
     enqueue(response) {
       queue.push(response);
@@ -16,6 +18,9 @@ export function createMockProvider() {
     reset() {
       queue.length = 0;
       calls.length = 0;
+    },
+    async health() {
+      return { reachable: true, model_available: true, error: null };
     },
     async generate(req) {
       calls.push(req);

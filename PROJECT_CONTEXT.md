@@ -214,7 +214,7 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - `role_category` is derived from the level.
   - Eligibility now uses `email_status ∈ {verified_public, user_confirmed}` + approved. `verification_status` now describes identity/profile verification.
   - `upsertDiscovered` only fills blanks, upgrades an email's status via `EMAIL_RANK`, and never replaces a different existing email.
-- **Search** (`integrations/search`): providers tavily/serper/brave/google_cse; client-side spacing; `search.many` tolerates failures and stops after a 429; `__setSearchConfigured` test hook. `utils/http.js#requestJson` has a timeout and one retry on 429/5xx/network errors; sleeps are 0 in tests.
+- **Search** (`integrations/search`): providers tavily/serper/brave (Google CSE removed in M7.1); client-side spacing; `search.many` tolerates failures and stops after a 429; `__setSearchConfigured` test hook. `utils/http.js#requestJson` has a timeout and one retry on 429/5xx/network errors; sleeps are 0 in tests.
 - **Sources** (`services/discovery/sources`):
   - `job_posting`: also uses `job.hiring_contacts`
   - `linkedin_search`: results only; current company required, "former/ex-" rejected
@@ -307,3 +307,57 @@ All 9 milestones are implemented and tested. The MVP is feature-complete.
 - The real Gemini call has not been tested in CI because there is no key. The first real run should verify the model name and quota (`GEMINI_MODEL`).
 - Scanned (image-only) PDFs yield no text. The UI warns about this and you fill the profile in manually.
 - Pushing to GitHub was blocked (403, Claude GitHub App has no access to the repo). Commits are local until access is fixed.
+
+## Update (2026-12-16): Milestone 1 — local Ollama provider
+- `ai/providers/ollama.js`:
+  - `/api/chat` via native fetch, with a JSON Schema in `format` (retries with `"json"` if the schema is rejected).
+  - `num_ctx` is 4096 by default and is raised up to `OLLAMA_MAX_CTX` for long prompts.
+  - Extraction (json and temperature ≤ 0.2) runs at temperature 0 with a fixed seed.
+  - Error codes: `AI_UNAVAILABLE` (connection refused, 5xx, non-JSON body), `AI_TIMEOUT`, `AI_MODEL_NOT_FOUND`, `AI_REQUEST_REJECTED`, `AI_OUTPUT_TRUNCATED`, `AI_EMPTY_RESPONSE`.
+  - `health()` reads `/api/tags`.
+  - `local` is true only for loopback URLs.
+- Gateway (`ai/index.js`):
+  - Providers are `ollama` (default), `gemini` and `mock`.
+  - zod schemas are converted to JSON Schema with `z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })` and passed as an optional `jsonSchema`; Gemini ignores it.
+  - The optional `AI_FALLBACK=gemini` is used only on availability errors **and** when `ai_data_consent` is on.
+  - Each provider call is logged in `ai_requests`.
+  - New exports: `aiConsentSatisfied(settings)`, which replaces direct `ai_data_consent` checks in the services (local provider → no consent needed; mock counts as cloud); `aiInputLimit(n)`, used by prompt builders to trim source text; `aiHealth()`; and `__setAiProvidersForTest`.
+- `GET /api/system/ai/health` and the Settings "AI provider" card (`components/shared/AiProviderCard.jsx`). The consent toggle is relabelled as cloud-only.
+- Env: `AI_PROVIDER` (default `ollama`), `AI_FALLBACK`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_MAX_CTX`, `OLLAMA_NUM_PREDICT`, `OLLAMA_KEEP_ALIVE`, `OLLAMA_TIMEOUT_MS`, `OLLAMA_THINK`. Blank values for these keys mean "use the default".
+- Bug fixes:
+  - `search.query` now forwards `raw` (Tavily `include_raw_content`). Test hook: `__setSearchProvider`.
+  - `extractContactDetails` no longer reuses a global regex with `.test()`, and no longer lists an email's domain as a website.
+- Tests: `test/ollama.test.js` and `test/bugfixes.test.js`.
+- The real Ollama calls have not yet been run against a live server.
+
+## Update (2026-12-16): Oracle HCM extraction + JD-optional jobs
+- `integrations/ats/oracle.js` (registered as `oracle_hcm`):
+  - Matches `*.oraclecloud.com/hcmUI/CandidateExperience/{lang}/sites/{site}/job/{id}` (also `/apply`, `/requisitions/preview/{id}`).
+  - Reads the public `recruitingCEJobRequisitionDetails` finder through `fetchJson`, so the SSRF guard applies.
+  - Uses **External\*** fields only, never Internal\*. Company is left null because the API doesn't name the employer.
+- Pipeline bridge `supplementFromOracle`: a JSON-LD page that links to an Oracle Candidate Experience site and shows the requisition id (e.g. the DirectEmployers `.jobs` site in the Cummins regression) reads that requisition.
+  - The result is accepted only if the titles match.
+  - It fills only missing fields and records `field_meta.source = 'oracle_hcm'`.
+  - Disagreements become warnings ("Sources disagree on …") with low confidence.
+- No migration: `jobs.source_type` stays within its enum. Oracle-only jobs are stored as `html`, and the real source is kept in `raw_extraction.source` and `field_meta`.
+- JSON-LD fix: `occupationalCategory` CategoryCode objects (O*NET codes) are no longer stringified into `department: "[object Object]"`.
+- JD-optional:
+  - `POST /api/jobs` with only company and title works; seniority and category are inferred from the title (`field_meta` status `inferred`, source `title`).
+  - Failed extraction returns `422 PASTE_REQUIRED` with `details.partial`.
+  - `POST /api/jobs/:id/description` adds the JD later and fills only empty or title-inferred fields.
+  - Discovery: the `job_posting` source skips with a note; LinkedIn search adds a "Technical Recruiter" query.
+  - Outreach: `buildFacts` sets `jdAvailable`. The prompt adds `NO_JD_RULES`, and the guardrail flags requirement references ("your requirements", "perfect fit", …) when no JD is saved.
+  - Campaign prepare no longer refuses jobs without a JD.
+- Tests: `test/oracleAndNoJd.test.js`, with fixtures in `test/fixtures/oracle/` (trimmed real responses, with Internal\* fields replaced by sentinels).
+
+## Update (2026-12-16): headless-browser fallback for JavaScript-rendered job pages
+
+- Order in `extractionPipeline.gather()`: ATS adapters → static fetch (JSON-LD, then HTML, then Oracle bridge) → **browser render** (only if the description is still under 300 chars and `browserRenderingEnabled()`) → pasted text → 422 PASTE_REQUIRED with `partial` (JD-optional save).
+- `server/src/services/jobs/browserRender.js` (playwright-core, no bundled browser). One shared headless Chromium, one render at a time, closed after `BROWSER_IDLE_CLOSE_MS` and on shutdown. A new isolated context per render (no cookies, no service workers, no downloads, no permissions); popups closed, dialogs dismissed; never clicks or submits.
+- All browser traffic goes through `server/src/utils/egressProxy.js` (loopback proxy, `--proxy-bypass-list=<-loopback>`): host resolved once with the app resolver, private/loopback/link-local/multicast refused, socket pinned to the checked IP, ports 80/443 only, byte and connection budgets. Route rules also block IP-literal/localhost hosts, non-http(s) schemes, heavy resource types, subframe/off-site/non-GET navigations, >150 requests.
+- Redirects: the browser never follows a top-level redirect itself (Playwright routes don't see redirect hops). Top-level documents are fetched server-side by `guardedGet` (one hop, pinned public IP, ports 80/443, TLS verified, no redirect following) and handed to the browser with `route.fulfill`. A 3xx target is validated first (http(s), port 80/443, no userinfo, no localhost/other IP literal, same site, public DNS); only then is it loaded as the next navigation (max 5). Refused targets receive zero requests. Cookie/Referer are forwarded only to the start page's origin; Authorization/Proxy-Authorization never. Subresource redirects (followed by the browser) are stopped by the proxy's per-render host allowlist (`allowHost`: only hosts the route handler approved).
+- CAPTCHA/login pages and HTTP 401/403/407/429/451 → `browser_render: blocked` (never worked around).
+- Provenance: `jsonld_rendered` / `html_rendered` field sources (0.95 / 0.7); Oracle fills stay `oracle_hcm`.
+- Env: `BROWSER_RENDERING` (auto|off; tests default off), `BROWSER_EXECUTABLE_PATH`, `BROWSER_RENDER_TIMEOUT_MS`, `BROWSER_IDLE_CLOSE_MS`.
+- Tests: `server/test/browserRender.test.js` (real-Chromium tests skip when no browser is found). `server/test/fixtures/browser/test-only-*.pem` is a throwaway self-signed leaf cert (CA:FALSE, serverAuth only) for `job-agent-test.invalid` plus the fake test hostnames as SANs, used only by those tests; not a production credential, never trust it anywhere.
+- Static fetches (`server/src/utils/http.js`: `fetchPage`, `fetchJson`, `requestJson`, robots.txt) go through `guardedFetch`: `redirect: 'manual'`, each redirect target validated before it is requested (http(s), no userinfo, public address via `assertPublicUrl`, port 80/443 unless same host+port, max 5 hops), robots.txt of a new origin checked before following, and on an origin change only User-Agent/Accept/Accept-Language/Content-Type are forwarded (API keys in custom headers, Authorization and Cookie stay behind). 303 (and 301/302 after POST) become a body-less GET. `assertPublicUrl` also rejects `localhost`/`*.localhost` by name. Tests: `server/test/staticRedirects.test.js`. DNS-rebinding: `server/src/utils/netGuard.js` is the single place that resolves (`resolvePublicAddress`: one lookup, every answer must pass `isPublicAddress`, mixed answers refused, IPv4 preferred), checks addresses (BlockList of private/special IPv4 + IPv6 ranges incl. IPv4-mapped, NAT64, 6to4, Teredo) and connects (`pinnedRequest`: socket to the checked address, original hostname for Host/SNI/certificate check, TLS verification always on, no pooling). The static path (`guardedFetch` → `pinnedFetch`), the browser's top-level document fetch (`guardedGet`) and the egress proxy all use it; each redirect hop is resolved and pinned on its own. Tests: `server/test/dnsRebinding.test.js`. Remaining limits: one address per request (no fallback to a second answer); `assertPublicUrl` is a check only (it reserves nothing); Ollama/Gemini/Google use fixed configured endpoints via global fetch.

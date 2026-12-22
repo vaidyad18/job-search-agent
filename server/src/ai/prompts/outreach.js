@@ -1,3 +1,4 @@
+import { aiInputLimit } from '../index.js';
 import { z } from 'zod';
 
 export const OUTREACH_PROMPT_VERSION = 'outreach-v1';
@@ -33,6 +34,9 @@ STRICT RULES:
 6. List every factual statement you made in "claims", each with the fact id (e.g. "P3", "J2", "C1") it comes from.
 Reply with JSON only: {"subject": string|null, "body": string, "claims": [{"text": string, "source": "profile"|"job"|"contact", "ref": string}]}`;
 
+/** A job counts as having a JD only when real posting text was saved (company + title alone is not a JD). */
+export const hasJobDescription = (job) => String(job?.description || '').trim().length >= 50;
+
 /** Build numbered fact lists so every claim can be traced to an id. */
 export function buildFacts({ profile, job, contact }) {
   const P = [];
@@ -61,15 +65,22 @@ export function buildFacts({ profile, job, contact }) {
   if (job.nice_to_have_skills.length) J.push(`Nice-to-have skills: ${job.nice_to_have_skills.join(', ')}`);
   if (job.experience_text) J.push(`Experience asked: ${job.experience_text}`);
   if (job.job_url) J.push(`Job posting URL: ${job.job_url}`);
-  if (job.description) J.push(`Description excerpt: ${job.description.slice(0, 2500)}`);
+  if (job.description) J.push(`Description excerpt: ${job.description.slice(0, aiInputLimit(2500))}`);
 
   const C = [`Name: ${contact.full_name}`, `Works at: ${job.company_name}`];
   if (contact.designation) C.push(`Title: ${contact.designation}`);
   if (contact.department) C.push(`Department: ${contact.department}`);
 
   const fmt = (prefix, list) => list.map((f, i) => `${prefix}${i + 1}. ${f}`).join('\n');
-  return { P, J, C, text: `CANDIDATE (P):\n${fmt('P', P)}\n\nJOB (J):\n${fmt('J', J)}\n\nRECIPIENT (C):\n${fmt('C', C)}` };
+  const jdAvailable = hasJobDescription(job);
+  const jobHeader = jdAvailable ? 'JOB (J) — from the saved job posting' : 'JOB (J) — only the company, role and link are known; there is NO job description';
+  return { P, J, C, jdAvailable, text: `CANDIDATE (P) — from the candidate's own profile:\n${fmt('P', P)}\n\n${jobHeader}:\n${fmt('J', J)}\n\nRECIPIENT (C):\n${fmt('C', C)}` };
 }
+
+/** Extra rules when only company + role are known: a generic but personal request, no claimed fit with unknown requirements. */
+export const NO_JD_RULES = `
+NO JOB DESCRIPTION IS AVAILABLE for this role. Write a generic but personal request: name the role and company, give the candidate's 2-3 strongest profile facts for this kind of role, and ask your question.
+Do NOT claim or imply knowledge of the role's requirements, responsibilities, team, tech stack or projects (no "your requirements", "the job description", "what you're looking for", "matches the role's needs"). Do not say the candidate is a perfect or strong match for specific requirements.`;
 
 export function buildOutreachPrompt({ facts, channel, messageType, tone, instructions, previous, maxChars }) {
   const spec = MESSAGE_SPECS[messageType];
@@ -83,6 +94,6 @@ Write ${spec.intent}.
 Channel: ${channel === 'email' ? 'email (include a specific subject line, under 9 words)' : 'LinkedIn (subject must be null)'}.
 Tone: ${tone}. Length: ${limit}.
 Address the recipient by first name. Mention the specific role. Pick the 2-3 candidate facts most relevant to the job — do not list everything.
-${previous ? `\nThis replaces an earlier draft; write a meaningfully different version.\nEarlier draft:\n"""${previous.slice(0, 1500)}"""` : ''}
+${facts.jdAvailable === false ? NO_JD_RULES : ''}${previous ? `\nThis replaces an earlier draft; write a meaningfully different version.\nEarlier draft:\n"""${previous.slice(0, 1500)}"""` : ''}
 ${instructions ? `\nExtra instructions from the candidate (follow them unless they conflict with the STRICT RULES): ${instructions.slice(0, 500)}` : ''}`;
 }

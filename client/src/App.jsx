@@ -1,8 +1,10 @@
-import { Routes, Route } from 'react-router';
+import { Routes, Route, Navigate, useLocation } from 'react-router';
 import AppLayout from './components/layout/AppLayout.jsx';
+import { panelUrl } from './components/layout/navigation.js';
+import HomePage from './pages/HomePage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
-import SettingsPage from './pages/SettingsPage.jsx';
-import ProfilePage from './pages/ProfilePage.jsx';
+import JobFeedPage from './pages/JobFeedPage.jsx';
+import JobDiscoveryPage from './pages/JobDiscoveryPage.jsx';
 import JobsPage from './pages/jobs/JobsPage.jsx';
 import AddJobPage from './pages/jobs/AddJobPage.jsx';
 import JobDetailPage from './pages/jobs/JobDetailPage.jsx';
@@ -18,13 +20,29 @@ import CampaignPage from './pages/campaign/CampaignPage.jsx';
 import OutreachComposerPage from './pages/outreach/OutreachComposerPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
+/**
+ * /settings and /profile are no longer pages: they open the settings panel on Home. Query parameters are kept, so
+ * the Gmail OAuth return (/settings?gmail=connected) still reaches the Gmail card.
+ */
+function PanelRedirect({ panel }) {
+  const { search } = useLocation();
+  return <Navigate to={panelUrl(panel, search)} replace />;
+}
 
 export default function App() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route index element={<DashboardPage />} />
-        <Route path="profile" element={<ProfilePage />} />
+        {/* Primary pages */}
+        <Route index element={<HomePage />} />
+        <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="feed" element={<JobFeedPage />} />
+        <Route path="feed/new" element={<AddJobPage target="feed" />} />
+        <Route path="feed/discovery" element={<JobDiscoveryPage />} />
+        <Route path="settings" element={<PanelRedirect panel="settings" />} />
+        <Route path="profile" element={<PanelRedirect panel="profile" />} />
+
+        {/* Existing screens, kept reachable from links while the two pages take over their roles (not in the navigation). */}
         <Route path="jobs" element={<JobsPage />} />
         <Route path="jobs/new" element={<AddJobPage />} />
         <Route path="jobs/:jobId" element={<JobDetailPage />} />
@@ -38,7 +56,6 @@ export default function App() {
         <Route path="outreach" element={<OutreachPage />} />
         <Route path="outreach/:outreachId" element={<OutreachComposerPage />} />
         <Route path="followups" element={<FollowupsPage />} />
-        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

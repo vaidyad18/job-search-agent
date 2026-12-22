@@ -1,10 +1,11 @@
 import { env } from '../../../config/env.js';
-import { search } from '../../../integrations/search/index.js';
+import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { contactRepository } from '../../../repositories/contactRepository.js';
 import { domainFromUrl } from '../../../utils/normalize.js';
 import { levelPriority, isExcludedLevel, classifyLevel } from '../../contacts/roles.js';
+import { targetContexts, quote } from '../targeting/queries.js';
 import { companyEmails, otherDomainEmails, emailMatchesName, emailsNearName, nameForEmail, HIRING_MAILBOX, sameOrgDomain } from '../emailFinder.js';
 
 const MAX_PAGE_FETCHES = 8;
@@ -23,9 +24,13 @@ export function designationNear(text, name) {
   return d && classifyLevel(d) !== 'other' ? d : null;
 }
 
-export function buildEmailQueries(company, d, people) {
+export function buildEmailQueries(company, d, people, targeting = null) {
   const c = `"${company.name}"`;
+  // M7.4: the job's first team (or specific department) narrows one company-wide search. Places are not used here:
+  // an address is matched by the company's domain, not by where someone sits.
+  const ctx = targetContexts(targeting)[0];
   const companyQs = [
+    ...(ctx ? [`"@${d}" ${c} ${quote(ctx)}`] : []),
     ...ROLES.map((r) => `"@${d}" ${c} "${r}"`),
     `site:${d} "@${d}"`,
     `"@${d}" speaker OR author OR talk OR podcast`,
@@ -51,7 +56,7 @@ export function buildEmailQueries(company, d, people) {
 export default {
   type: 'email_search',
   label: 'Public professional emails (company pages & web search)',
-  async discover({ company }) {
+  async discover({ company, options = {} }) {
     const notes = [];
     if (!company.domain) return { candidates: [], notes: ['Company website/domain unknown — emails can only be matched to a known company domain. Add the website on the company page.'], emailNotes: {} };
     const d = company.domain;
@@ -79,18 +84,18 @@ export default {
     let queriesRun = 0;
     const searchedNames = new Set();
     if (search.configured()) {
-      const queries = buildEmailQueries(company, d, people);
+      const queries = buildEmailQueries(company, d, people, options.targeting || null);
       const { results, errors, skipped } = await search.many(queries, { num: 8, raw: true, limit: env.EMAIL_SEARCH_MAX_QUERIES });
       queriesRun = results.length;
       for (const r of results) for (const p of people) if (r.query.includes(`"${p.full_name}"`)) searchedNames.add(p.full_name);
-      for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
+      for (const e of errors) notes.push(searchErrorNote(e));
       if (skipped) notes.push(`${skipped} email queries skipped (EMAIL_SEARCH_MAX_QUERIES=${env.EMAIL_SEARCH_MAX_QUERIES})`);
       const toFetch = [];
       for (const { items } of results) {
         for (const it of items) {
           if (SOCIAL.test(it.url)) continue;
           const text = `${it.title}\n${it.snippet}\n${it.content || ''}`;
-          docs.push({ url: it.url, text });
+          docs.push({ url: it.url, text, snippetOnly: !it.content }); // without page content this is only the search engine's text
           const promising = sameOrgDomain(domainFromUrl(it.url), d) || text.includes(`@${d}`) || /speaker|author|team|people|contact/i.test(`${it.title} ${it.url}`);
           if (!it.content && promising && !toFetch.includes(it.url) && !docs.some((x) => x.url === it.url && x.full)) toFetch.push(it.url);
         }
@@ -107,7 +112,9 @@ export default {
       notes.push('No search provider configured — only company pages were scanned (set SEARCH_PROVIDER for much better email coverage)');
     }
 
-    // 3. Extract + attribute
+    // 3. Extract + attribute. Full page text first, so an address is attributed from the page rather than from a
+    // search snippet of it when both are available (the stronger source decides its status).
+    docs.sort((a, b) => Number(!!a.snippetOnly) - Number(!!b.snippetOnly));
     const statusFor = (url) => (sameOrgDomain(domainFromUrl(url), d) ? 'verified_public' : 'public_unverified');
     const found = new Map();
     const candidates = [];
@@ -124,14 +131,15 @@ export default {
         const name = owner?.full_name || nameForEmail(doc.text, email);
         let cand;
         if (name) {
-          cand = { full_name: name, designation: owner ? undefined : designationNear(doc.text, name), email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.6 };
+          cand = { full_name: name, designation: owner ? undefined : designationNear(doc.text, name), email, email_status: statusFor(doc.url), email_source_url: doc.url, confidence: 0.6 };
         } else if (HIRING_MAILBOX.test(local)) {
-          cand = { full_name: `${company.name} hiring inbox`, designation: 'Recruiting team inbox (not an individual)', email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.7, notes: 'Team mailbox published publicly.' };
+          cand = { full_name: `${company.name} hiring inbox`, designation: 'Recruiting team inbox (not an individual)', synthetic_name: true, email, email_status: statusFor(doc.url), email_source_url: doc.url, confidence: 0.7, notes: 'Team mailbox published publicly.' };
         } else {
           unattributed++;
           continue;
         }
-        cand.source = { type: sameOrgDomain(domainFromUrl(doc.url), d) ? 'company_website' : 'search_api', url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name', cand.designation && 'designation'].filter(Boolean) };
+        // A search result's text is a snippet even when the URL is the company's; only fetched page text counts as the page.
+        cand.source = { type: sameOrgDomain(domainFromUrl(doc.url), d) ? 'company_website' : 'search_api', ...(doc.snippetOnly ? { origin: 'search_snippet' } : {}), url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name', cand.designation && 'designation'].filter(Boolean) };
         found.set(email, cand);
         candidates.push(cand);
       }

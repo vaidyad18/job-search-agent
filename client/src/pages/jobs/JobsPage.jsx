@@ -23,7 +23,7 @@ export default function JobsPage() {
   const q = useDebounced(search);
 
   const state = useAsync(
-    () => jobsApi.list({ search: q, status }),
+    () => jobsApi.list({ search: q, status, tracked: true }),
     [q, status]
   );
 

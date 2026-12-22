@@ -1,8 +1,14 @@
 import * as cheerio from 'cheerio';
-import { generateStructured, getAiProvider } from '../../ai/index.js';
-import { peopleOutput, PEOPLE_SYSTEM, buildPeoplePrompt } from '../../ai/prompts/peopleExtraction.js';
 import { normalizeLinkedInProfile } from '../../utils/normalize.js';
-import { logger } from '../../config/logger.js';
+
+/**
+ * Deterministic people helpers (no AI). AI name extraction lives in aiPeople.js and reaches a source only as
+ * options.extractPeople, so code that doesn't pass it in (background discovery, M7.2) cannot call the AI at all.
+ */
+export const AI_CONTACT_CONSENT_MESSAGE = 'AI processing of contact data is off — turn it on in Settings to let AI read names from pages and rank contacts';
+export const NO_AI_MESSAGE = 'AI name reading is not used in background discovery: names come from structured page data, search results and the job';
+/** The extractor a source uses when none is passed in: finds nothing and never calls an AI. */
+export const noPeopleExtractor = async () => ({ people: [], aiUsed: false, unavailable: true });
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -27,25 +33,6 @@ export function jsonLdPeople(html) {
     }
   });
   return out;
-}
-
-/**
- * AI-assisted people extraction, then grounded: a person is kept only if the name appears verbatim
- * in the text; a designation is kept only if it also appears verbatim.
- */
-export async function aiPeople(text, company) {
-  if (!getAiProvider().configured || text.length < 40) return { people: [], aiUsed: false };
-  try {
-    const { people } = await generateStructured({ purpose: 'people_extraction', system: PEOPLE_SYSTEM, prompt: buildPeoplePrompt({ text, company }), schema: peopleOutput });
-    const hay = norm(text);
-    const grounded = people
-      .filter((p) => p.full_name.trim().split(/\s+/).length >= 2 && hay.includes(norm(p.full_name)))
-      .map((p) => ({ full_name: p.full_name.trim(), designation: p.designation && hay.includes(norm(p.designation)) ? p.designation.trim() : null, department: p.department && hay.includes(norm(p.department)) ? p.department.trim() : null }));
-    return { people: grounded, aiUsed: true, dropped: people.length - grounded.length };
-  } catch (err) {
-    logger.warn({ code: err.code }, 'AI people extraction failed');
-    return { people: [], aiUsed: false, error: err.message };
-  }
 }
 
 /**

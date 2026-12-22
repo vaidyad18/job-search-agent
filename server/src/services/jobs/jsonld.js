@@ -35,6 +35,13 @@ function mapEmploymentType(v) {
   return 'other';
 }
 
+/**
+ * occupationalCategory: a plain string is kept as before. A CategoryCode object ({ codeValue, name, inCodeSet }) is an
+ * occupation classification such as an O*NET code ("Software Developers"), not the hiring team, so it is not used as
+ * the department — and an object is never stringified into "[object Object]".
+ */
+const categoryName = (c) => (typeof c === 'string' && c.trim() ? decodeEntities(c).trim() : null);
+
 const listOf = (v) =>
   [].concat(v || []).flatMap((x) => (typeof x === 'string' ? htmlToText(decodeEntities(x)).split('\n') : [x?.name || x?.credentialCategory || ''])).map((x) => x.replace(/^•\s*/, '').trim()).filter(Boolean);
 
@@ -80,7 +87,7 @@ export function extractJsonLdJob(html, pageUrl) {
         responsibilities_hint: listOf(node.responsibilities),
         qualifications_hint: listOf(node.qualifications),
         benefits_hint: listOf(node.jobBenefits),
-        department: node.occupationalCategory ? String(first(node.occupationalCategory)) : null,
+        department: categoryName(first(node.occupationalCategory)),
         job_url: node.url || pageUrl,
         application_url: node.directApply === true ? node.url || pageUrl : null,
         raw: { datePosted: node.datePosted, validThrough: node.validThrough, identifier: node.identifier?.value ?? node.identifier ?? null },

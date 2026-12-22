@@ -5,7 +5,7 @@ import { contactRepository } from '../../repositories/contactRepository.js';
 import { profileService } from '../profile/profileService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { contactService } from '../contacts/contactService.js';
-import { generateStructured, getAiProvider } from '../../ai/index.js';
+import { generateStructured, getAiProvider, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, OUTREACH_PROMPT_VERSION, MESSAGE_SPECS, buildFacts, buildOutreachPrompt, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims, lintMessage } from './guardrail.js';
 import { emailRepository } from '../../repositories/gmailRepository.js';
@@ -46,7 +46,7 @@ async function saveVersion(trx, outreachId, { subject, body, origin, tone, model
 
 async function aiGenerate(ctx, { channel, messageType, tone, instructions, previous }) {
   const settings = await settingsService.get();
-  if (!settings.ai_data_consent) throw new AppError(412, 'Enable "Allow sending profile data to the AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
+  if (!aiConsentSatisfied(settings)) throw new AppError(412, 'Enable "Allow sending profile and resume data to a cloud AI provider" in Settings to generate messages.', { code: 'AI_CONSENT_REQUIRED' });
   if (!ctx.profile.basics.full_name && !ctx.profile.experiences.length && !ctx.profile.projects.length) {
     throw badRequest('Your profile is empty. Add your experience or projects first — messages are written only from your profile.', { code: 'PROFILE_EMPTY' });
   }

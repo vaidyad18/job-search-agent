@@ -57,12 +57,17 @@ export const jobExtractSchema = z
   .object({ url: optUrl(), text: optStr(60000), company_name: optStr(200), title: optStr(300) })
   .refine((v) => v.url || (v.text && v.text.length >= 50), 'Provide a job URL or paste at least 50 characters of the job description');
 
+/** Add the JD later to a job saved with basic details. */
+export const jobDescriptionSchema = z.object({ description: z.string().trim().min(50, 'Paste the full job description (at least 50 characters)').max(60000) });
+
 export const jobFetchSchema = z.object({ url: z.string().trim().url().max(2000) });
 
 export const jobListQuery = z.object({
   search: optStr(200),
   status: z.enum(APPLICATION_STATUSES).optional(),
   company_id: z.coerce.number().int().positive().optional(),
+  // "true": only tracked jobs (with an application), i.e. not untracked Job Feed entries.
+  tracked: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
 });
 
 export const companyUpdateSchema = z.object({

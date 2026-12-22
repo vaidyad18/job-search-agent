@@ -18,7 +18,16 @@ export default function GmailCard() {
     if (!g) return;
     if (g === 'connected') toast.success('Gmail connected');
     else toast.error(params.get('reason') || 'Could not connect Gmail');
-    setParams({}, { replace: true });
+    // Remove only the OAuth result, so other URL state (e.g. the open settings panel) is kept.
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete('gmail');
+        next.delete('reason');
+        return next;
+      },
+      { replace: true }
+    );
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function connect() {

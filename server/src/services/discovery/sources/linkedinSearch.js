@@ -1,5 +1,7 @@
-import { search } from '../../../integrations/search/index.js';
+import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { normalizeLinkedInProfile, normalizeCompanyName } from '../../../utils/normalize.js';
+import { CATEGORY_ROLE } from '../targeting/extract.js';
+import { linkedinTargetedQueries, placeTerm, dedupeQueries } from '../targeting/queries.js';
 
 /**
  * Publicly indexed LinkedIn profiles found through a web search API.
@@ -11,13 +13,28 @@ const ROLE_QUERIES = [
   'Engineering Manager', 'Hiring Manager', 'Technical Lead', 'Senior Software Engineer', 'SDE II', 'Software Engineering Manager',
   'Team Lead', 'Software Engineer II', 'Engineering Lead', 'Software Engineer', 'SDE I', 'Associate Software Engineer',
 ];
-const CATEGORY_ROLE = { backend: ['Backend Engineer', 'Senior Backend Engineer'], frontend: ['Frontend Engineer', 'Senior Frontend Engineer'], full_stack: ['Full Stack Engineer', 'Senior Full Stack Engineer'], mobile: ['Mobile Engineer'], data: ['Data Engineer'], machine_learning: ['Machine Learning Engineer'], devops: ['Site Reliability Engineer', 'DevOps Engineer'], qa: ['SDET'] };
 
-/** Query variations: role priority list + the job's engineering area (+ team keyword). Capped by SEARCH_MAX_QUERIES. */
-export function buildQueries(job, company) {
+/**
+ * Query variations, capped by SEARCH_MAX_QUERIES (and the provider budget, M7.3).
+ *  - Without targeting (runs created before M7.4, or callers that pass none): the original role priority list + the
+ *    job's engineering area (+ team keyword).
+ *  - With the job's targeting (M7.4, from the run's snapshot): the targeted queries first (team/department, target
+ *    roles, places, include toggles; see targeting/queries.js), then the original list fills whatever allowance is
+ *    left, so a run never finds fewer people than before. In filter mode the fill is scoped to the target places too.
+ */
+export function buildQueries(job, company, targeting = null) {
+  const legacy = legacyQueries(job, company);
+  if (!targeting) return legacy;
+  const loc = placeTerm(targeting);
+  return dedupeQueries([...linkedinTargetedQueries(company, targeting), ...legacy.map((q) => (loc ? `${q} ${loc}` : q))]);
+}
+
+function legacyQueries(job, company) {
   const c = `"${company.name}"`;
   const area = CATEGORY_ROLE[job.job_category] || [];
   const roles = [...ROLE_QUERIES.slice(0, 3), ...area.slice(0, 1), ...ROLE_QUERIES.slice(3, 5), ...area.slice(1), ...ROLE_QUERIES.slice(5)];
+  // Without a JD there is no team/stack to narrow on, so a technical recruiter is an early, useful contact.
+  if (!String(job.description || '').trim()) roles.splice(3, 0, 'Technical Recruiter');
   const qs = [...new Set(roles)].map((r) => `site:linkedin.com/in "${r}" ${c}`);
   const team = String(job.department || '').split(/[,/&]/)[0].trim();
   if (team && team.length < 30) qs.splice(2, 0, `site:linkedin.com/in "Engineering Manager" ${c} "${team}"`);
@@ -67,12 +84,12 @@ export default {
   type: 'linkedin_search',
   label: 'LinkedIn profiles via web search',
   needsSearch: true,
-  async discover({ job, company }) {
+  async discover({ job, company, options = {} }) {
     if (!search.configured()) return { candidates: [], notes: ['No search provider configured — set SEARCH_PROVIDER and an API key to find public LinkedIn profiles'] };
-    const queries = buildQueries(job, company);
+    const queries = buildQueries(job, company, options.targeting || null);
     const { results, errors, skipped } = await search.many(queries, { num: 10 });
     const notes = [`Ran ${results.length} ${search.provider()} quer${results.length === 1 ? 'y' : 'ies'}`];
-    for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
+    for (const e of errors) notes.push(searchErrorNote(e));
     if (skipped) notes.push(`${skipped} queries skipped (SEARCH_MAX_QUERIES limit)`);
 
     const seen = new Set();
@@ -90,10 +107,9 @@ export default {
         seen.add(key);
         candidates.push({
           ...p,
-          verification_status: 'verified_public',
           confidence: 0.6,
           notes: `Public LinkedIn profile found via ${search.provider()} search (snippet may be out of date).`,
-          source: { type: 'search_api', url: p.linkedin_url, evidence: `Search: ${query} → ${p.evidence}`, fields: ['full_name', p.designation && 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
+          source: { type: 'search_api', origin: 'search_snippet', url: p.linkedin_url, evidence: `Search: ${query} → ${p.evidence}`, fields: ['full_name', p.designation && 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
         });
       }
     }

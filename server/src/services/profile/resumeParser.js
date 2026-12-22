@@ -52,8 +52,11 @@ const URL_RE = /\b(?:https?:\/\/)?(?:www\.)?(?:linkedin\.com\/in\/[\w-]+|github\
 export function extractContactDetails(text) {
   const email = text.match(EMAIL_RE)?.[0] ?? null;
   const phone = (text.match(PHONE_RE) || []).map((p) => p.trim()).find((p) => p.replace(/\D/g, '').length >= 10) ?? null;
-  const links = [...new Set((text.match(URL_RE) || []).map((u) => (u.startsWith('http') ? u : `https://${u}`).replace(/\/$/, '')))]
-    .filter((u) => !EMAIL_RE.test(u))
+  // Emails are removed before looking for links, so the domain of "jane@portfolio.dev" is not listed as a website.
+  // (Previously a global EMAIL_RE was reused with .test() in a filter: .test() keeps lastIndex between calls,
+  // so the result depended on earlier items, and the filter never saw the email anyway.)
+  const withoutEmails = text.replace(EMAIL_RE, ' ');
+  const links = [...new Set((withoutEmails.match(URL_RE) || []).map((u) => (u.startsWith('http') ? u : `https://${u}`).replace(/\/$/, '')))]
     .slice(0, 10)
     .map((url) => ({ label: /linkedin/i.test(url) ? 'LinkedIn' : /github\.com/i.test(url) ? 'GitHub' : 'Website', url }));
   return { email, phone, links };

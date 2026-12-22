@@ -5,4 +5,6 @@ export const dashboardService = {
     const [summary, dueFollowups, upcomingInterviews] = await Promise.all([dashboardRepository.summary(filters), dashboardRepository.dueFollowups(), dashboardRepository.upcomingInterviews()]);
     return { ...summary, dueFollowups, upcomingInterviews };
   },
+  jobs: () => dashboardRepository.jobsOverview(),
+  emailOutreach: () => dashboardRepository.emailOutreach(),
 };

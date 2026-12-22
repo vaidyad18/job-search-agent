@@ -97,7 +97,9 @@ describe('email discovery without Hunter', () => {
         ];
       return [];
     };
-    __setHttpTestDoubles({ fetch: fakeNet({ serp: SERP }) });
+    // The company page itself is fetched; the search result for it is only a snippet (M7.1: a snippet is never "verified").
+    const devday = () => new Response('<html><body><h1>DevDay speakers</h1><p>Priya Rao, Engineering Manager — priya.rao@acme.com</p></body></html>', { headers: { 'content-type': 'text/html' } });
+    __setHttpTestDoubles({ fetch: fakeNet({ serp: SERP, routes: { 'https://acme.com/events/devday': devday } }) });
     const { job, priya, ravi, sara } = await setup();
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['email_search'] });
     expect(res.status).toBe(200);
@@ -152,7 +154,8 @@ describe('email discovery without Hunter', () => {
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['email_search', 'linkedin_search'] });
     expect(res.body.results.map((r) => r.source)).toEqual(['linkedin_search', 'email_search']);
     const omar = res.body.contacts.linked.find((c) => c.full_name === 'Omar Haddad');
-    expect(omar).toMatchObject({ linkedin_url: 'https://www.linkedin.com/in/omar-h', email: 'ohaddad@acme.com', email_status: 'verified_public' });
+    // Seen only in a search snippet (the page itself wasn't fetched) → public, not verified (M7.1 trust correction).
+    expect(omar).toMatchObject({ linkedin_url: 'https://www.linkedin.com/in/omar-h', email: 'ohaddad@acme.com', email_status: 'public_unverified' });
   });
 
   it('records a reason for contacts no email step looked at', async () => {

@@ -9,7 +9,9 @@
     "start": "node src/index.js",
     "migrate": "node src/db/migrate.js latest",
     "migrate:rollback": "node src/db/migrate.js rollback",
-    "test": "vitest run"
+    "test": "vitest run",
+    "auth:hash-password": "node scripts/authSetup.js hash-password",
+    "auth:secret": "node scripts/authSetup.js secret"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -22,6 +24,7 @@
     "mammoth": "^1.13.0",
     "multer": "^2.5.0",
     "pino": "^10.4.0",
+    "playwright-core": "1.66.0",
     "robots-parser": "^3.1.2",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"

@@ -6,6 +6,7 @@ import { detectSkills } from '../jobs/keywords.js';
  *  - technologies mentioned must be in the candidate profile (else flagged so you don't claim them)
  *  - capitalised names (companies, people, schools, products) must appear in some fact
  *  - phrases implying a prior relationship are always flagged
+ *  - when no job description is saved, phrases claiming knowledge of the posting's requirements are flagged
  * The AI's own claim list is also checked: claims citing a non-existent fact id are flagged.
  * Returns [{ claim_text, status: 'supported'|'unsupported', evidence_source, evidence_ref }].
  */
@@ -18,6 +19,17 @@ const RELATIONSHIP = [
   /\b(?:loved|enjoyed|read|saw) your (?:recent )?(?:post|talk|article|blog|presentation|tweet)\b/i,
   /\breferred (?:me|by)\b/i,
   /\bfollowing up on our\b/i,
+];
+
+/** Phrases that claim knowledge of the posting's content — unsupported when no job description is saved. */
+const JD_REFERENCES = [
+  /\b(?:the|this|your) job (?:description|posting|ad|listing)\b/i,
+  /\b(?:the|this|your) (?:role|position|team)(?:'s)? (?:requires?|requirements?|needs|calls for|asks for)\b/i,
+  /\byour (?:requirements?|needs|tech stack|stack)\b/i,
+  /\b(?:what|who) you(?:'re| are) looking for\b/i,
+  /\b(?:requirements?|responsibilities|qualifications) (?:listed|mentioned|in the (?:posting|description|jd))\b/i,
+  /\b(?:match(?:es)?|aligns? with|fits?) (?:the|your|all) (?:requirements?|qualifications|criteria)\b/i,
+  /\bperfect (?:match|fit)\b/i,
 ];
 
 const STOP = new Set(
@@ -51,6 +63,14 @@ export function checkClaims({ subject, body, facts, aiClaims = [], skillsInProfi
   for (const re of RELATIONSHIP) {
     const m = text.match(re);
     if (m) add({ claim_text: `Implies a prior interaction: "${m[0]}"`, status: 'unsupported', evidence_source: 'none', evidence_ref: null });
+  }
+
+  // 1b. Without a saved job description, the message can't claim to know the posting's content.
+  if (facts.jdAvailable === false) {
+    for (const re of JD_REFERENCES) {
+      const m = text.match(re);
+      if (m) add({ claim_text: `Refers to the job's requirements ("${m[0]}"), but no job description is saved for this job — add the JD or remove this`, status: 'unsupported', evidence_source: 'none', evidence_ref: null });
+    }
   }
 
   // 2. Numbers (ignore years like 2024 only if present in facts; ignore small ordinal/day numbers in "5 minutes"/"15 mins")

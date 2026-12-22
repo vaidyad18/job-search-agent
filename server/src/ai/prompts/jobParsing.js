@@ -1,3 +1,4 @@
+import { aiInputLimit } from '../index.js';
 import { z } from 'zod';
 import { EMPLOYMENT_TYPES, WORKPLACE_TYPES, SENIORITY_LEVELS } from '../../db/enums.js';
 
@@ -60,6 +61,6 @@ Return ONE JSON object with keys: title, company_name, location, department, emp
 
 JOB DESCRIPTION:
 """
-${text.slice(0, 25000)}
+${text.slice(0, aiInputLimit(25000))}
 """`;
 }

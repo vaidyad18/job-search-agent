@@ -30,10 +30,10 @@ Copy-Item .env.example .env
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-flash-latest` (Google's alias for the current Flash model). Check free-tier limits for your project at https://aistudio.google.com/rate-limit. |
 | `GITHUB_TOKEN` | Optional | A fine-grained token with **no permissions** is enough. It raises the GitHub API limit from 60 to 5,000 requests/hour. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Gmail sending | See [GMAIL_SETUP.md](GMAIL_SETUP.md) |
-| `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`) or `google_cse` (`GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID`). Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
+| `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`). Google Custom Search was removed in M7.1 (Google is ending its web search on 1 January 2027); an old `SEARCH_PROVIDER=google_cse` turns search off with a warning. Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
 | `SEARCH_MAX_QUERIES` | Optional | People-search queries per discovery run (default 12) |
 | `EMAIL_SEARCH_MAX_QUERIES` / `EMAIL_SEARCH_MAX_CONTACTS` | Optional | Public email search per run (defaults 10 queries / 8 contacts) |
-| `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder providers, tried in that order when you tick "Email-finder providers". Neither is required. |
+| `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder and deliverability providers. Each also needs its own consent in **Settings → Paid providers**, and runs only when you click **Find email** or **Check deliverability** on a contact. Neither is required. See "Paid providers" below. |
 | `HOST` / `PORT` | Optional | The API binds to `127.0.0.1:4000` by default. Keep it on localhost. |
 | `CLIENT_ORIGIN` | Optional | `http://localhost:5173` for `npm run dev`. Set it to `http://localhost:4000` when using `npm start`. |
 
@@ -77,7 +77,9 @@ Pick one provider. Free tiers change often, so check each pricing page before si
 | **Brave Search API** | Monthly credit; a card may be required | The old free plan has ended |
 | **Google Programmable Search** | Free daily quota | Closed to new customers; only usable if you already have it |
 
-Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
+Queries are built from the job's **people targeting** (M7.4): the team, department, roles and locations found in the job description, which you can edit through `GET`/`PUT /api/jobs/:id/people/targeting`. The most specific queries run first, and the original role queries fill the rest of the allowance. Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
+
+**Tavily budget:** every Tavily query is counted against a monthly budget (default **900 credits**, leaving a margin under the 1,000 free credits). The budget is checked before each query. When it is used up, search is skipped with the note "Search skipped: the monthly Tavily budget is used up…", and the job posting, team pages, blog and GitHub sources still run. Nothing switches to another paid provider. Usage, remaining credits and the reset date (the 1st of the month, UTC) are under **Settings → Paid providers**, where the budget can be changed. Serper and Brave queries are counted too, with no limit unless you set one.
 
 ### Why emails used to be missing (fixed)
 - Email, blog and GitHub discovery only work when the company's **website/domain** is known. Jobs created from pasted text had none, so email discovery silently stopped.
@@ -103,10 +105,18 @@ Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MA
    - Provider pattern guesses → **Inferred** (never sendable).
 6. **Explanations:** every contact without an email gets a note saying what was searched.
 
-### Optional email-finder providers
-These are only needed if you want more coverage. Check each signup page; some require a business email.
-- **Hunter.io:** limited free monthly searches.
-- **Tomba.io:** its free plan reportedly includes API access.
+### Paid providers: Hunter and Tomba (optional)
+These are only needed if you want more coverage. Check each signup page; some require a business email. Free tiers at the time of writing (check current terms): **Hunter** 50 credits a month (a found email costs 1, a verification 0.5; "not found" and "unknown" are free); **Tomba** 25 searches a month.
+
+1. Put the key in `server/.env` (`HUNTER_API_KEY`, or `TOMBA_API_KEY` and `TOMBA_API_SECRET`) and restart. Never paste keys anywhere else; the app only ever shows "Key configured".
+2. In **Settings → Paid providers**, tick **Allow Hunter.io** / **Allow Tomba.io**. Each provider has its own consent, off by default; switching it off takes effect for the next request. Every change is recorded in the audit log.
+3. On a contact's page, **Find email** or **Check deliverability** opens a confirmation showing exactly what will be sent (first name, last name and company domain, or just the email address), the cost and the credits left. Nothing is sent until you confirm.
+
+What you get:
+- A found email is stored with the provider as its source, as **Public** (or **Inferred** for a pattern guess). It is never Verified, never sendable until you confirm it, and never replaces an email you confirmed or a stronger one (it is kept as an alternative).
+- A deliverability result (deliverable / risky / undeliverable) is shown beside the email. It never changes the email's status or makes it sendable.
+- Discovery never calls Hunter or Tomba, and there are no automatic lookups.
+- Monthly budgets (defaults: Hunter 50, Tomba 25) stop calls before they are made. A failed call that the provider did not charge for is refunded.
 
 ## 7. Data and backups
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.
@@ -117,7 +127,7 @@ These are only needed if you want more coverage. Check each signup page; some re
 ```powershell
 npm test
 ```
-- Server tests use an in-memory database and fake Google, GitHub and AI providers.
+- Server tests use an in-memory database and fake Google, GitHub, AI, search (Tavily/Serper) and email-finder (Hunter/Tomba) providers. No test calls a real provider.
 - They make no network calls and send no email.
 
 ## Troubleshooting
@@ -146,3 +156,43 @@ Open a job and click **Outreach campaign**:
    - Scheduled from the last outreach date (Settings: follow-up interval, max follow-ups per thread), one at a time.
    - Shown as *Follow-up due* and drafted/sent from the Follow-ups page.
    - **Replied**, **Not interested** or **Close** stops every channel for that contact.
+
+## Local AI with Ollama (default AI provider)
+
+The app uses a local model through [Ollama](https://ollama.com) by default (`AI_PROVIDER=ollama`). Nothing is sent to a cloud AI, so the "Allow sending profile and resume data to a cloud AI provider" setting is **not needed** for local use.
+
+1. Install Ollama for Windows from https://ollama.com/download and start it (the tray app runs the server on `http://127.0.0.1:11434`; or run `ollama serve`).
+2. Pull the models:
+   ```
+   ollama pull qwen2.5:3b
+   ollama pull nomic-embed-text
+   ```
+3. In `.env`: `AI_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5:3b` (see `.env.example` for all `OLLAMA_*` options). Restart the server.
+4. Open **Settings → AI provider**. It should say **Ready**.
+
+**Hardware notes (8 GB RAM, 4 GB VRAM).**
+- Use a 3–4B instruct model at the default Q4 quantization: `qwen2.5:3b` (default), `qwen3:4b` (set `OLLAMA_THINK=false`), `llama3.2:3b`, `phi4-mini` or `gemma3:4b`. 7–8B models don't fit in 4 GB VRAM and run slowly from system RAM.
+- The context window is 4096 tokens by default. It grows to `OLLAMA_MAX_CTX` (8192) only for long resumes or job descriptions, and Ollama reloads the model when it changes. Source text is trimmed to fit.
+- Recommended Ollama server settings (Windows: System → Environment Variables, then restart Ollama): `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`.
+- Close heavy browser tabs while generating. Using `npm start` (built client) instead of `npm run dev` saves memory.
+
+**Model compatibility.**
+- Structured output sends a JSON Schema in Ollama's `format` field. This needs Ollama ≥ 0.5. If a server or model can't use the schema, the app retries once with plain JSON mode. Every answer is still validated, and invalid answers are retried once.
+- Reasoning models (qwen3, deepseek-r1) think before answering, which is slow on this hardware. Set `OLLAMA_THINK=false`, but only for models that support thinking (others may reject the flag).
+- Small models write weaker prose and may miss fields. The fact-check guardrail and the review steps stay on for every provider.
+
+**Switching providers.**
+- Ollama (local): `AI_PROVIDER=ollama`.
+- Gemini (cloud): `AI_PROVIDER=gemini` + `GEMINI_API_KEY`. Turn on the cloud-consent setting for resume extraction and message generation.
+- Fallback: `AI_PROVIDER=ollama` + `AI_FALLBACK=gemini` + `GEMINI_API_KEY`. Gemini is used only when Ollama is unreachable, times out or lacks the model, **and** the cloud-consent setting is on. Without consent, the request fails with a message that says so.
+- `mock` is for automated tests only.
+
+**Troubleshooting.**
+
+| Symptom | Fix |
+|---|---|
+| "Can't reach Ollama … connection refused" | Start Ollama (tray app or `ollama serve`). Check `OLLAMA_BASE_URL` |
+| "Model … is not installed" | `ollama pull <OLLAMA_MODEL>` |
+| "Ollama did not answer within … s" | First load is slow. Try a smaller model, raise `OLLAMA_TIMEOUT_MS`, close other apps |
+| "answer was cut off" | Raise `OLLAMA_NUM_PREDICT` (and `OLLAMA_MAX_CTX`), or shorten the input |
+| Messages flagged a lot by the fact-check | Normal for small models. Edit the draft or regenerate |

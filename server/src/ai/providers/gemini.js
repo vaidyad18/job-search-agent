@@ -11,6 +11,21 @@ export function createGeminiProvider({ apiKey, model, fetchImpl = fetch, timeout
     name: 'gemini',
     model,
     configured: !!apiKey,
+    local: false, // cloud provider: profile data needs the user's ai_data_consent
+    maxInputChars: 30000,
+    /** Checks the key and model with a metadata request (models.get), which uses no generation quota. Never throws. */
+    async health() {
+      if (!apiKey) return { reachable: false, model_available: false, error: 'GEMINI_API_KEY is not set' };
+      try {
+        const res = await fetchImpl(`${BASE}/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(8000) });
+        if (res.ok) return { reachable: true, model_available: true, error: null };
+        const data = await res.json().catch(() => ({}));
+        const msg = data?.error?.message || `HTTP ${res.status}`;
+        return { reachable: true, model_available: false, error: res.status === 404 ? `Gemini model "${model}" not found` : `Gemini: ${msg}` };
+      } catch (err) {
+        return { reachable: false, model_available: false, error: `Could not reach Gemini: ${err.name === 'TimeoutError' ? 'timed out' : err.message}` };
+      }
+    },
     async generate({ system, prompt, json = false, temperature = 0.4, maxOutputTokens = 4096 }) {
       if (!apiKey) throw new AppError(503, 'Gemini API key is not configured. Set GEMINI_API_KEY in .env.', { code: 'AI_NOT_CONFIGURED' });
       const body = {
