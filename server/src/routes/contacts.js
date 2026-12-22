@@ -5,6 +5,8 @@ import { idParam, patchOf } from '../schemas/common.js';
 import { contactCreateSchema, contactUpdateSchema, contactListQuery } from '../schemas/contacts.js';
 import { REVIEW_STATUSES } from '../db/enums.js';
 import { contactService } from '../services/contacts/contactService.js';
+import { contactEmailService } from '../services/contacts/contactEmailService.js';
+import { EMAIL_PROVIDER_NAMES } from '../services/providers/catalog.js';
 
 const router = Router();
 router.get('/', validate({ query: contactListQuery }), async (req, res) => res.json(await contactService.list(req.valid.query)));
@@ -21,4 +23,15 @@ router.delete('/:id', validate({ params: idParam, query: deleteQuery }), async (
   await contactService.remove(req.valid.params.id, { forget: req.valid.query.forget === 'true' });
   res.status(204).end();
 });
+
+// M7.3 per-contact provider actions (Hunter/Tomba). GET returns exactly what would be sent (no network, no charge);
+// POST runs it after you confirm. Rate limited in app.js; each needs the provider's key, consent and budget.
+const providerQuery = z.object({ provider: z.enum(EMAIL_PROVIDER_NAMES) });
+const providerBody = z.object({ provider: z.enum(EMAIL_PROVIDER_NAMES), confirm: z.literal(true) }).strict();
+router.get('/:id/find-email', validate({ params: idParam, query: providerQuery }), async (req, res) => res.json(await contactEmailService.preview(req.valid.params.id, req.valid.query.provider, 'find_email')));
+router.post('/:id/find-email', validate({ params: idParam, body: providerBody }), async (req, res) => res.json(await contactEmailService.findEmail(req.valid.params.id, req.valid.body)));
+router.get('/:id/check-deliverability', validate({ params: idParam, query: providerQuery }), async (req, res) =>
+  res.json(await contactEmailService.preview(req.valid.params.id, req.valid.query.provider, 'verify_email'))
+);
+router.post('/:id/check-deliverability', validate({ params: idParam, body: providerBody }), async (req, res) => res.json(await contactEmailService.checkDeliverability(req.valid.params.id, req.valid.body)));
 export default router;

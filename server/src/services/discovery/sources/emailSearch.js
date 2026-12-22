@@ -1,5 +1,5 @@
 import { env } from '../../../config/env.js';
-import { search } from '../../../integrations/search/index.js';
+import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { contactRepository } from '../../../repositories/contactRepository.js';
@@ -83,7 +83,7 @@ export default {
       const { results, errors, skipped } = await search.many(queries, { num: 8, raw: true, limit: env.EMAIL_SEARCH_MAX_QUERIES });
       queriesRun = results.length;
       for (const r of results) for (const p of people) if (r.query.includes(`"${p.full_name}"`)) searchedNames.add(p.full_name);
-      for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
+      for (const e of errors) notes.push(searchErrorNote(e));
       if (skipped) notes.push(`${skipped} email queries skipped (EMAIL_SEARCH_MAX_QUERIES=${env.EMAIL_SEARCH_MAX_QUERIES})`);
       const toFetch = [];
       for (const { items } of results) {

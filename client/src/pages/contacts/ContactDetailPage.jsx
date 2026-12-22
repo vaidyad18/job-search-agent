@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, MailCheck, MailSearch, Pencil, Trash2, X } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
-import { AsyncBoundary, Button, Card, CardHeader } from '../../components/ui/index.jsx';
+import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
 import ContactFormModal from '../../components/shared/ContactFormModal.jsx';
+import ProviderActionModal from '../../components/shared/ProviderActionModal.jsx';
 import { VerificationBadge, ReviewBadge, ScoreBar, EmailBadge } from '../../components/shared/ContactBits.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
 import { contactsApi } from '../../api/contacts.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { formatDate, humanize } from '../../lib/format.js';
+import { DELIVERABILITY } from '../../lib/providers.js';
 
 function Row({ label, children }) {
   return (
@@ -26,6 +28,10 @@ export default function ContactDetailPage() {
   const toast = useToast();
   const state = useAsync(() => contactsApi.get(contactId), [contactId]);
   const [editing, setEditing] = useState(false);
+  const [providerAction, setProviderAction] = useState(null); // 'find_email' | 'verify_email'
+  // Shown only when an email provider has its key and your consent (M7.3).
+  const providers = useAsync(() => contactsApi.sources().then((s) => s.providers || []), []);
+  const consented = (providers.data || []).filter((p) => p.kind === 'email' && p.key_configured && p.consent);
 
   async function review(status) {
     try {
@@ -112,6 +118,32 @@ export default function ContactDetailPage() {
                     </span>
                   )}
                 </Row>
+                {c.email && (
+                  <Row label="Deliverability">
+                    <span className="flex flex-wrap items-center gap-2" title={DELIVERABILITY[c.email_deliverability || 'unknown'].hint}>
+                      <Badge tone={DELIVERABILITY[c.email_deliverability || 'unknown'].tone}>{DELIVERABILITY[c.email_deliverability || 'unknown'].label}</Badge>
+                      {c.email_deliverability_checked_at && (
+                        <span className="text-xs text-zinc-500">
+                          {humanize(c.email_deliverability_provider || '')} · {formatDate(c.email_deliverability_checked_at)}
+                        </span>
+                      )}
+                    </span>
+                  </Row>
+                )}
+                {consented.length > 0 && (
+                  <Row label="Email tools">
+                    <span className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" icon={MailSearch} onClick={() => setProviderAction('find_email')}>
+                        Find email
+                      </Button>
+                      {c.email && (
+                        <Button size="sm" variant="secondary" icon={MailCheck} onClick={() => setProviderAction('verify_email')}>
+                          Check deliverability
+                        </Button>
+                      )}
+                    </span>
+                  </Row>
+                )}
                 <Row label="Can email">{c.can_email ? <span className="text-emerald-600">Yes</span> : <span className="text-zinc-500">No — {c.email_block_reason}</span>}</Row>
                 <Row label="GitHub">{c.github_username && <a className="hover:underline" href={`https://github.com/${c.github_username}`} target="_blank" rel="noopener noreferrer">@{c.github_username}</a>}</Row>
                 <Row label="Notes">{c.notes}</Row>
@@ -160,6 +192,7 @@ export default function ContactDetailPage() {
               </Card>
             </div>
           </div>
+          <ProviderActionModal open={!!providerAction} onClose={() => setProviderAction(null)} contact={c} action={providerAction} providers={consented} onDone={(u) => u && state.setData(u)} />
           <ContactFormModal open={editing} onClose={() => setEditing(false)} contact={c} onSaved={(u) => state.setData(u)} />
         </>
       )}

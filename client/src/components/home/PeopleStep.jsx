@@ -158,7 +158,7 @@ export default function PeopleStep({ jobId, autoDiscover, onAutoDiscoverConsumed
     setMaybeSince(null);
     markSearchStarted(jobId);
     try {
-      const res = await contactsApi.discover(jobId, { sources, ai_rank: aiRankAvailability(meta).available, email_lookup: false, include_excluded: false });
+      const res = await contactsApi.discover(jobId, { sources, ai_rank: aiRankAvailability(meta).available, include_excluded: false });
       setResults(res.results);
       state.setData((d) => ({ ...d, contacts: res.contacts }));
       setSelected(new Set());

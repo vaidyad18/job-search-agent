@@ -41,7 +41,7 @@ export const DISCOVERY_SOURCE_KEYS = ['job_posting', 'linkedin_search', 'team_pa
 export const discoverSchema = z.object({
   sources: z.array(z.enum(DISCOVERY_SOURCE_KEYS)).min(1).default(['job_posting', 'linkedin_search', 'team_page', 'blog', 'github', 'email_search']),
   include_excluded: z.boolean().default(false), // CEOs, CTOs, founders, HR, sales/marketing
-  email_lookup: z.boolean().default(false), // optional email-finder providers (Hunter / Tomba; uses their credits)
+  email_lookup: z.boolean().default(false), // M7.3: accepted for old clients; email finders are a per-contact action now
   ai_rank: z.boolean().default(false), // D6: off by default; also needs the ai_contact_consent setting
 });
 

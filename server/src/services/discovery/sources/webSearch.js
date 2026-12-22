@@ -1,4 +1,4 @@
-import { search } from '../../../integrations/search/index.js';
+import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
 import { evidenceAround, NO_AI_MESSAGE, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
@@ -25,7 +25,7 @@ export default {
     const c = `"${company.name}"`;
     const queries = [`${c} engineering manager speaker conference`, `${c} "software engineer" talk OR podcast OR paper -site:linkedin.com`];
     const { results, errors } = await search.many(queries, { num: 6 });
-    const notes = errors.map((e) => `Query failed: ${e.error}`);
+    const notes = errors.map(searchErrorNote);
     const urls = [...new Set(results.flatMap((r) => r.items.map((i) => i.url)))].filter((u) => !/linkedin\.com|facebook\.com|twitter\.com|x\.com|instagram\.com/.test(u)).slice(0, MAX_PAGES);
     const candidates = [];
     for (const url of urls) {

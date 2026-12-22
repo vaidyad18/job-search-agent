@@ -47,7 +47,7 @@ export default function DiscoverContactsPage() {
     return { job, contacts, meta };
   }, [jobId]);
   const [selected, setSelected] = useState(null);
-  const [opts, setOpts] = useState({ include_excluded: false, email_lookup: false, ai_rank: false });
+  const [opts, setOpts] = useState({ include_excluded: false, ai_rank: false });
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -261,17 +261,10 @@ export default function DiscoverContactsPage() {
                         {aiRankAvailability(meta).reason && <span className="block text-xs text-zinc-500">{aiRankAvailability(meta).reason}</span>}
                       </span>
                     </label>
-                    <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={opts.email_lookup} disabled={!meta.email_lookup.configured} onChange={(e) => setOpts((o) => ({ ...o, email_lookup: e.target.checked }))} />
-                      <span>
-                        Email-finder providers (optional)
-                        <span className="block text-xs text-zinc-500">
-                          {meta.email_lookup.configured
-                            ? `${meta.email_lookup.providers.filter((p) => p.configured).map((p) => p.label).join(', ')} · uses credits; top 5 without email`
-                            : 'Not configured — public email search still runs'}
-                        </span>
-                      </span>
-                    </label>
+                    <p className="text-xs text-zinc-500">
+                      Hunter and Tomba never run during discovery: open a contact and use “Find email” (needs the provider’s consent in Settings).
+                      {meta.search?.message ? ` ${meta.search.message}` : ''}
+                    </p>
                     <label className="flex items-start gap-2">
                       <input type="checkbox" className="mt-1" checked={opts.include_excluded} onChange={(e) => setOpts((o) => ({ ...o, include_excluded: e.target.checked }))} />
                       <span>Include executives, HR & sales</span>

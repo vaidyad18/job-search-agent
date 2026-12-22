@@ -119,6 +119,8 @@ export const contactService = {
     if (data.email !== undefined && data.email !== current.email && !patch.email_status) data.email_status = data.email ? 'user_confirmed' : 'none';
     if (data.email === null) data.email_status = 'none';
     if (data.email_status && data.email_status !== 'none' && !(data.email ?? current.email)) throw badRequest('Add an email before setting its status');
+    // A deliverability result belongs to the address that was checked (M7.3).
+    if (data.email !== undefined && data.email !== current.email) Object.assign(data, { email_deliverability: 'unknown', email_deliverability_checked_at: null, email_deliverability_provider: null });
     if (data.designation !== undefined) {
       const roles = roleFields(data.designation);
       data.role_level = roles.role_level;
@@ -238,6 +240,26 @@ export const contactService = {
     const changed = await evidence.resolve(id, trx);
     if (existing && 'email' in changed && changed.email) await contactRepository.update(id, { email_source_url: cand.email_source_url ?? source.source_url }, trx);
     return { id, created: !existing };
+  },
+
+  /**
+   * Record an email an email provider (Hunter/Tomba) returned for this contact, from a per-contact action you confirmed
+   * (M7.3). Stored as data_provider evidence: at most Public (public_unverified), Inferred when the provider found no
+   * public source. The resolver decides what is shown, so it never replaces an email you confirmed or a stronger one,
+   * and never takes an address another contact holds. Returns { changed, observation }.
+   */
+  async addProviderEmail(contactId, { provider, label, email, email_status, source_url, evidence: snippet }, trx = getDb()) {
+    const contact = await trx('contacts').where({ id: contactId }).first();
+    if (!contact) throw notFound('Contact');
+    const company = await trx('companies').where({ id: contact.company_id }).first();
+    const address = normalizeEmail(email);
+    const obs = emailObservation('data_provider', address, email_status, company);
+    const url = source_url || `https://${provider}.io/`; // the provider itself when it names no public page
+    const source = { source_type: 'search_api', source_url: url, evidence_snippet: String(snippet || `${label} email finder`).slice(0, 1000), fields_supported: ['email'], origin: 'data_provider' };
+    const sourceId = (await contactRepository.findSource(contactId, source.source_type, source.source_url, trx))?.id ?? (await contactRepository.addSource({ ...source, contact_id: contactId }, trx));
+    await evidence.record({ contact_id: contactId, field: 'email', value: address, source_id: sourceId, origin: 'data_provider', trust: obs.trust, email_status: obs.email_status }, trx);
+    const changed = await evidence.resolve(contactId, trx);
+    return { changed, observation: { email: address, trust: obs.trust, email_status: obs.email_status } };
   },
 
   /** Link (or re-score) a contact for a job. linkSource is recorded only when the link is created: discovery | manual. */

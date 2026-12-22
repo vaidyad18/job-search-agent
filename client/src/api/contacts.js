@@ -14,4 +14,9 @@ export const contactsApi = {
   unlink: (jobId, contactId) => unwrap(http.delete(`/jobs/${jobId}/contacts/${contactId}`)),
   discover: (jobId, options) => unwrap(http.post(`/jobs/${jobId}/discover`, options, { timeout: 300_000 })),
   sources: () => unwrap(http.get('/discovery/sources')),
+  // M7.3 per-contact provider actions: preview (what would be sent; no call, no charge), then run after you confirm.
+  findEmailPreview: (id, provider) => unwrap(http.get(`/contacts/${id}/find-email`, { params: { provider } })),
+  findEmail: (id, provider) => unwrap(http.post(`/contacts/${id}/find-email`, { provider, confirm: true }, { timeout: 60_000 })),
+  deliverabilityPreview: (id, provider) => unwrap(http.get(`/contacts/${id}/check-deliverability`, { params: { provider } })),
+  checkDeliverability: (id, provider) => unwrap(http.post(`/contacts/${id}/check-deliverability`, { provider, confirm: true }, { timeout: 60_000 })),
 };

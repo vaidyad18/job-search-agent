@@ -33,7 +33,7 @@ Copy-Item .env.example .env
 | `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`). Google Custom Search was removed in M7.1 (Google is ending its web search on 1 January 2027); an old `SEARCH_PROVIDER=google_cse` turns search off with a warning. Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
 | `SEARCH_MAX_QUERIES` | Optional | People-search queries per discovery run (default 12) |
 | `EMAIL_SEARCH_MAX_QUERIES` / `EMAIL_SEARCH_MAX_CONTACTS` | Optional | Public email search per run (defaults 10 queries / 8 contacts) |
-| `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder providers, tried in that order when you tick "Email-finder providers". Neither is required. |
+| `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder and deliverability providers. Each also needs its own consent in **Settings → Paid providers**, and runs only when you click **Find email** or **Check deliverability** on a contact. Neither is required. See "Paid providers" below. |
 | `HOST` / `PORT` | Optional | The API binds to `127.0.0.1:4000` by default. Keep it on localhost. |
 | `CLIENT_ORIGIN` | Optional | `http://localhost:5173` for `npm run dev`. Set it to `http://localhost:4000` when using `npm start`. |
 
@@ -79,6 +79,8 @@ Pick one provider. Free tiers change often, so check each pricing page before si
 
 Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
 
+**Tavily budget:** every Tavily query is counted against a monthly budget (default **900 credits**, leaving a margin under the 1,000 free credits). The budget is checked before each query. When it is used up, search is skipped with the note "Search skipped: the monthly Tavily budget is used up…", and the job posting, team pages, blog and GitHub sources still run. Nothing switches to another paid provider. Usage, remaining credits and the reset date (the 1st of the month, UTC) are under **Settings → Paid providers**, where the budget can be changed. Serper and Brave queries are counted too, with no limit unless you set one.
+
 ### Why emails used to be missing (fixed)
 - Email, blog and GitHub discovery only work when the company's **website/domain** is known. Jobs created from pasted text had none, so email discovery silently stopped.
 - The domain is now resolved automatically, in this order:
@@ -103,10 +105,18 @@ Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MA
    - Provider pattern guesses → **Inferred** (never sendable).
 6. **Explanations:** every contact without an email gets a note saying what was searched.
 
-### Optional email-finder providers
-These are only needed if you want more coverage. Check each signup page; some require a business email.
-- **Hunter.io:** limited free monthly searches.
-- **Tomba.io:** its free plan reportedly includes API access.
+### Paid providers: Hunter and Tomba (optional)
+These are only needed if you want more coverage. Check each signup page; some require a business email. Free tiers at the time of writing (check current terms): **Hunter** 50 credits a month (a found email costs 1, a verification 0.5; "not found" and "unknown" are free); **Tomba** 25 searches a month.
+
+1. Put the key in `server/.env` (`HUNTER_API_KEY`, or `TOMBA_API_KEY` and `TOMBA_API_SECRET`) and restart. Never paste keys anywhere else; the app only ever shows "Key configured".
+2. In **Settings → Paid providers**, tick **Allow Hunter.io** / **Allow Tomba.io**. Each provider has its own consent, off by default; switching it off takes effect for the next request. Every change is recorded in the audit log.
+3. On a contact's page, **Find email** or **Check deliverability** opens a confirmation showing exactly what will be sent (first name, last name and company domain, or just the email address), the cost and the credits left. Nothing is sent until you confirm.
+
+What you get:
+- A found email is stored with the provider as its source, as **Public** (or **Inferred** for a pattern guess). It is never Verified, never sendable until you confirm it, and never replaces an email you confirmed or a stronger one (it is kept as an alternative).
+- A deliverability result (deliverable / risky / undeliverable) is shown beside the email. It never changes the email's status or makes it sendable.
+- Discovery never calls Hunter or Tomba, and there are no automatic lookups.
+- Monthly budgets (defaults: Hunter 50, Tomba 25) stop calls before they are made. A failed call that the provider did not charge for is refunded.
 
 ## 7. Data and backups
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.
@@ -117,7 +127,7 @@ These are only needed if you want more coverage. Check each signup page; some re
 ```powershell
 npm test
 ```
-- Server tests use an in-memory database and fake Google, GitHub and AI providers.
+- Server tests use an in-memory database and fake Google, GitHub, AI, search (Tavily/Serper) and email-finder (Hunter/Tomba) providers. No test calls a real provider.
 - They make no network calls and send no email.
 
 ## Troubleshooting

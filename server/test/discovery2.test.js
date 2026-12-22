@@ -148,32 +148,41 @@ describe('email discovery and verification states', () => {
     expect(publicEmailStatus(null, { companyDomain: 'acme.com' })).toBe('none');
   });
 
-  it('Hunter lookup: provider results are at most public (M7.1/D7), pattern guesses inferred, none sendable until you confirm', async () => {
+  it('Hunter lookup (per-contact, M7.3): provider results are at most public, pattern guesses inferred, none sendable until you confirm', async () => {
     const hunterFor = { Priya: { email: 'priya@acme.com', score: 96, sources: [{ uri: 'https://acme.com/about' }], verification: { status: 'valid' } }, Ravi: { email: 'ravi@acme.com', sources: [{ uri: 'https://blog.example/x' }], verification: { status: 'accept_all' } }, Sara: { email: 'sara.lee@acme.com', sources: [], verification: { status: 'valid' } } };
     const net = fakeNet({ serp: SERP });
-    const inner = net;
+    const hunterCalls = [];
     const fetch = async (url, opts) => {
       if (url.startsWith('https://api.hunter.io/v2/email-finder')) {
-        expect(opts.headers['X-API-KEY']).toBe('test-hunter');
+        hunterCalls.push(url);
+        expect(opts.headers['X-API-KEY']).toBe('test-hunter-key-not-real');
         expect(url).not.toContain('api_key');
         return json({ data: hunterFor[new URL(url).searchParams.get('first_name')] || {} });
       }
-      return inner(url, opts);
+      return net(url, opts);
     };
     __setHttpTestDoubles({ fetch });
     const job = await makeJob();
+    // Discovery never calls an email finder, even when an old client asks for it.
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], email_lookup: true });
-    const by = Object.fromEntries(res.body.contacts.linked.map((c) => [c.full_name, c]));
+    expect(hunterCalls).toEqual([]);
+    expect(res.body.results.find((r) => r.source === 'email_lookup')).toMatchObject({ status: 'unavailable' });
+    const ids = Object.fromEntries(res.body.contacts.linked.map((c) => [c.full_name, c.id]));
+    // Per-contact action, with Hunter consent.
+    await api.patch('/api/settings').send({ hunter_consent: true });
+    for (const name of ['Priya Rao', 'Ravi Kumar', 'Sara Lee']) expect((await api.post(`/api/contacts/${ids[name]}/find-email`).send({ provider: 'hunter', confirm: true })).status).toBe(200);
+    expect(hunterCalls).toHaveLength(3);
+    const by = Object.fromEntries((await api.get(`/api/contacts?company_id=${job.company_id}`)).body.map((c) => [c.full_name, c]));
     // Hunter says "public + valid", but a data provider's word (or a deliverability result) never makes an email verified.
     expect(by['Priya Rao']).toMatchObject({ email: 'priya@acme.com', email_status: 'public_unverified', email_source_url: 'https://acme.com/about' });
     expect(by['Ravi Kumar'].email_status).toBe('public_unverified');
     expect(by['Sara Lee'].email_status).toBe('inferred');
     // Approve all: none becomes sendable on the provider's word alone
-    for (const c of Object.values(by)) await api.post(`/api/contacts/${c.id}/review`).send({ review_status: 'approved' });
-    const after = Object.fromEntries((await api.get(`/api/contacts?company_id=${job.company_id}`)).body.map((c) => [c.full_name, c.can_email]));
+    for (const name of Object.keys(ids)) await api.post(`/api/contacts/${ids[name]}/review`).send({ review_status: 'approved' });
+    const after = Object.fromEntries((await api.get(`/api/contacts?company_id=${job.company_id}`)).body.filter((c) => ['Priya Rao', 'Ravi Kumar', 'Sara Lee'].includes(c.full_name)).map((c) => [c.full_name, c.can_email]));
     expect(after).toEqual({ 'Priya Rao': false, 'Ravi Kumar': false, 'Sara Lee': false });
     // User confirms the public-but-unverified one → becomes sendable
-    const r = await api.patch(`/api/contacts/${by['Ravi Kumar'].id}`).send({ email_status: 'user_confirmed' });
+    const r = await api.patch(`/api/contacts/${ids['Ravi Kumar']}`).send({ email_status: 'user_confirmed' });
     expect(r.body.can_email).toBe(true);
   });
 });

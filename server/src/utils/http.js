@@ -234,7 +234,8 @@ export async function requestJson(raw, { method = 'GET', headers = {}, body, tim
         await sleep(800 * (attempt + 1));
         continue;
       }
-      throw new AppError(502, `Could not reach ${url.hostname}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`, { code: 'UPSTREAM_UNAVAILABLE' });
+      // details.timeout: the request may have reached the provider (metered calls then count it as charged).
+      throw new AppError(502, `Could not reach ${url.hostname}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`, { code: 'UPSTREAM_UNAVAILABLE', details: { timeout: err.name === 'TimeoutError' } });
     }
     if ((res.status === 429 || res.status >= 500) && attempt < retries) {
       await sleep(Math.min(5000, Number(res.headers.get('retry-after')) * 1000 || 1200 * (attempt + 1)));

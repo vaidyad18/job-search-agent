@@ -1,4 +1,4 @@
-import { search } from '../../../integrations/search/index.js';
+import { search, searchErrorNote } from '../../../integrations/search/index.js';
 import { normalizeLinkedInProfile, normalizeCompanyName } from '../../../utils/normalize.js';
 
 /**
@@ -74,7 +74,7 @@ export default {
     const queries = buildQueries(job, company);
     const { results, errors, skipped } = await search.many(queries, { num: 10 });
     const notes = [`Ran ${results.length} ${search.provider()} quer${results.length === 1 ? 'y' : 'ies'}`];
-    for (const e of errors) notes.push(`Query failed (${e.query}): ${e.error}`);
+    for (const e of errors) notes.push(searchErrorNote(e));
     if (skipped) notes.push(`${skipped} queries skipped (SEARCH_MAX_QUERIES limit)`);
 
     const seen = new Set();

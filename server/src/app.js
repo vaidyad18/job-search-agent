@@ -23,6 +23,22 @@ import apiRoutes from './routes/index.js';
 export const DISCOVERY_RUN_LIMIT = Object.freeze({ perMinute: 15, perHour: 120 });
 const DISCOVERY_RUN_PATH = /^\/(?:job-discovery\/(?:run|sources\/[^/]+\/(?:run|retry))|jobs\/[^/]+\/people\/runs)\/?$/;
 
+/**
+ * Per-contact provider actions (POST /api/contacts/:id/find-email, /check-deliverability) can cost paid credits. Like
+ * the discovery limit: active in every environment and after sign-in and CSRF. Previews (GET) are not limited by it.
+ */
+export const PROVIDER_ACTION_LIMIT = Object.freeze({ perMinute: 10, perHour: 60 });
+const PROVIDER_ACTION_PATH = /^\/contacts\/[^/]+\/(?:find-email|check-deliverability)\/?$/;
+
+function createProviderActionLimiter({ perMinute, perHour }) {
+  const message = { error: { code: 'RATE_LIMITED', message: 'Too many email-provider requests. Wait a few minutes before trying again.' } };
+  const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'provider-actions', validate: { xForwardedForHeader: false }, message };
+  const skip = (req) => !(req.method === 'POST' && PROVIDER_ACTION_PATH.test(req.path));
+  const minute = rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'provider-actions-minute' });
+  const hour = rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'provider-actions-hour' });
+  return [minute, hour];
+}
+
 function createDiscoveryRunLimiter({ perMinute, perHour }) {
   const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };
   const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'discovery-runs', validate: { xForwardedForHeader: false }, message };
@@ -41,6 +57,7 @@ function createDiscoveryRunLimiter({ perMinute, perHour }) {
  *   sessionFile — where sessions are saved (default: sessions.json next to the database; none for an in-memory DB);
  *   clientOrigin — the app's origin (CLIENT_ORIGIN); now / loginLimit — test clock and sign-in limits;
  *   discoveryRunLimit — { perMinute, perHour } for manual discovery runs (default DISCOVERY_RUN_LIMIT).
+ *   providerActionLimit — { perMinute, perHour } for per-contact provider actions (default PROVIDER_ACTION_LIMIT).
  */
 export function createApp({
   allowedHosts = env.ALLOWED_HOST_LIST,
@@ -54,6 +71,7 @@ export function createApp({
   now,
   loginLimit,
   discoveryRunLimit = DISCOVERY_RUN_LIMIT,
+  providerActionLimit = PROVIDER_ACTION_LIMIT,
 } = {}) {
   // Fail closed: production, or any non-local host, must have sign-in AND a proxy credential (env.js also refuses to start).
   if (accessRequired({ production, allowedHosts })) {
@@ -63,7 +81,7 @@ export function createApp({
   const sessionAuth = auth ? createSessionAuth({ config: auth, secureCookies: production || allowedHosts.length > 0, clientOrigin, storeFile: sessionFile, now, loginLimit }) : null;
 
   const app = express();
-  const discoveryRunLimiter = createDiscoveryRunLimiter(discoveryRunLimit);
+  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit)];
   app.disable('x-powered-by');
   // Forwarded headers (X-Forwarded-For etc.) are never trusted: behind the tunnel every request shares one rate-limit
   // bucket, which is stricter, and nothing a caller sends can change how it is identified.

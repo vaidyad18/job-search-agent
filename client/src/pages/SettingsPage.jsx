@@ -9,6 +9,7 @@ import GmailCard from '../components/shared/GmailCard.jsx';
 import AiProviderCard from '../components/shared/AiProviderCard.jsx';
 import BackgroundTasksCard from '../components/shared/BackgroundTasksCard.jsx';
 import DiscoveryPreferencesCard from '../components/discovery/DiscoveryPreferencesCard.jsx';
+import PaidProvidersCard from '../components/shared/PaidProvidersCard.jsx';
 
 function StatusRow({ label, ok, detail }) {
   return (
@@ -158,6 +159,7 @@ export default function SettingsPage() {
         <AiProviderCard />
         <GmailCard />
         <DiscoveryPreferencesCard />
+        <PaidProvidersCard />
         <BackgroundTasksCard />
         <Card>
           <CardHeader title="Integrations" description="Configured through the .env file. Secret values are never shown here." />
@@ -168,8 +170,8 @@ export default function SettingsPage() {
                   <StatusRow label="AI provider" ok={i.ai.configured} detail={`${i.ai.provider} · ${i.ai.model}`} />
                   <StatusRow label="Google OAuth (Gmail)" ok={i.google.configured} detail="Client ID and secret in .env" />
                   <StatusRow label="Web search provider" ok={i.search.configured} detail={`${i.search.provider} · finds public LinkedIn profiles, talks and publications`} />
-                  <StatusRow label="Email finder: Hunter.io" ok={i.hunter.configured} detail="Optional — public email search works without it" />
-                  <StatusRow label="Email finder: Tomba.io" ok={i.tomba.configured} detail="Optional alternative provider" />
+                  <StatusRow label="Email finder: Hunter.io" ok={i.hunter.configured} detail="Optional — also needs its consent under Paid providers" />
+                  <StatusRow label="Email finder: Tomba.io" ok={i.tomba.configured} detail="Optional — also needs its consent under Paid providers" />
                   <StatusRow label="GitHub token" ok={i.github.tokenConfigured} detail="Optional: raises GitHub API rate limit" />
                   <StatusRow label="Token encryption key" ok={i.encryption.configured} detail="Required before connecting Gmail" />
                 </>

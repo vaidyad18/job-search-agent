@@ -693,10 +693,43 @@ Identity keys (email, LinkedIn, GitHub) are stricter, as before M7: automation o
 - `POST /api/people-runs/:id/cancel`.
 - Starting runs counts against the existing manual-discovery run limit (15 a minute, 120 an hour, shared with job-discovery runs). Reading progress is not limited by it.
 
-**Compatibility:** `POST /api/jobs/:id/discover` is unchanged for callers. It still runs in the request, and still offers AI name reading and ranking (with consent) and `email_lookup` (explicit, until M7.3).
+**Compatibility:** `POST /api/jobs/:id/discover` is unchanged for callers. It still runs in the request, and still offers AI name reading and ranking (with consent). (Its `email_lookup` option was removed in M7.3; see below.)
 - It is now recorded as an `interactive` run and obeys the cap and the skip rules.
 - Its response adds `cap` and `run_id`.
 - The client still uses this endpoint. A background-run UI belongs to M7.6.
+
+### M7.3 Providers, budgets and consent (implemented 2026-12-22)
+
+**Migration `20261222000016_provider_usage`** (additive, reversible):
+- `provider_usage`: one row per provider and **UTC calendar month** (`YYYY-MM`, unique): `used`, `reserved`, `calls`, `refunded_calls`, `blocked_calls`.
+- `provider_reservations`: one row per metered call (provider, month, amount, charged, status `open` | `settled` | `refunded` | `expired`, purpose). It holds no query, name or email.
+
+**Accounting** (`services/providers/providerUsage.js`):
+- **Reserve, then settle.** Before every metered call, the maximum cost is reserved with one conditional `UPDATE … WHERE used + reserved + amount <= budget`. SQLite serialises writes, so concurrent discovery runs or clicks can never exceed the budget together. A refused reservation increments `blocked_calls` and no request is sent.
+- After the call, the reservation is settled at the actual charge: Tavily's reported credits (1 for a basic search), Hunter 1 for a found email and 0 for "not found", 0.5 for a verification and 0 for "unknown"; Tomba 1 for a found email or a verification, 0 for "not found" or "unknown".
+- **Failures:** refunded when the provider certainly did not charge (an HTTP error status including 429, a refused connection, a refused URL). A timeout or an unreadable answer is charged in full, because the provider may have counted it. A reservation left open by a crash is settled at its full amount after 15 minutes. So usage can be over-counted, never under-counted.
+- **No retries** for metered calls (`retries: 0`), so one query is one charge.
+- **Month boundary:** months are UTC calendar months, whatever the server's time zone. A call reserved before midnight is settled in the month it was reserved.
+- **Budgets:** defaults Tavily 900 (of 1,000 free), Hunter 50, Tomba 25; Serper and Brave are tracked with no limit. Stored in `user_settings.provider_budgets`; Tavily always has one. Changes are audit-logged (`provider_budget_changed`, old and new value).
+
+**Search (Tavily):**
+- `search.query()` meters Tavily (and counts Serper/Brave). When the budget is used up, the sources stop searching and note "Search skipped: The monthly Tavily budget is used up…"; the job posting, team page, blog and GitHub sources still run. There is no fallback to another provider.
+- Background `discover_people` runs may use the budgeted Tavily search (as in M7.2); they can never reach Hunter, Tomba or AI. The import-graph test now also forbids `contactEmailService.js`.
+
+**Hunter and Tomba (D5):**
+- Each needs its key in `server/.env` and its own consent (`hunter_consent`, `tomba_consent`, off by default), checked on every request with nothing cached, so revoking stops the next call. Consent changes are audit-logged (`consent_changed`, from/to).
+- The automatic email-finder chain is gone (`findEmailWithProviders`, `email_lookup` in discovery). `email_lookup: true` on `POST /discover` is accepted for old clients and returns an "unavailable" note pointing to "Find email".
+- **Per contact only**, after you confirm:
+  - `GET /api/contacts/:id/find-email?provider=` previews exactly what would be sent (`first_name`, `last_name`, `domain`), the cost, usage and availability. No call, no charge.
+  - `POST /api/contacts/:id/find-email` `{ provider, confirm: true }` sends only those three values. A found email is recorded as `data_provider` evidence: Public at most (Inferred for a pattern guess), never Verified or User-confirmed, and resolved by the M7.1 rules, so it never replaces a user-confirmed or stronger email (it becomes an alternative). An email of a "Delete and forget" person is not stored.
+  - `GET` / `POST /api/contacts/:id/check-deliverability` sends only the email address and updates only `email_deliverability`, `_checked_at` and `_provider`, and only if the email is still the one that was checked (`409 EMAIL_CHANGED` otherwise). It never changes `email_status`, identity, employment or relevance, and never makes an email sendable (D7). Changing the email resets the result to `unknown`.
+- Refusals: no key `403 PROVIDER_NOT_CONFIGURED`, no consent `403 PROVIDER_CONSENT_REQUIRED`, budget `409 PROVIDER_BUDGET_EXHAUSTED`, missing name or domain `422 CONTACT_DETAILS_MISSING`, no `confirm: true` `400`. Provider failure `502 PROVIDER_FAILED` without echoing the provider's message.
+- The POST actions sit behind sign-in, CSRF and a new limit of 10 a minute and 60 an hour (`PROVIDER_ACTION_LIMIT`).
+- Audit: `provider_find_email` / `provider_check_deliverability` with provider, outcome and credits only: no names, domains or emails.
+
+**Visibility:** `GET /api/discovery/sources` adds `providers[]`: key configured (a boolean, never the key), consent, selected, monthly usage (budget, used, reserved, remaining, reset date), available, `blocked_reason` (`no_key` | `no_consent` | `budget_exhausted` | `not_selected`) with an explanation, and per-action availability for Hunter and Tomba. `search` adds `usage`, `available` and `message`. The UI shows this in **Settings → Paid providers** (consent switches, budgets, usage bars) and as **Find email** / **Check deliverability** on a contact (shown only when a provider has its key and consent), each with a confirmation of what will be sent.
+
+**Testing:** all provider tests use fakes (`server/test/m7Providers.test.js`, plus `discovery2.test.js`). **No live Tavily, Hunter or Tomba call has been made**; the response mappings follow the providers' public documentation and need live validation with your own keys if you choose to do that.
 
 ---
 

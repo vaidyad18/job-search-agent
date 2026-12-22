@@ -173,7 +173,11 @@ export const evidence = {
         const status = email ? emailStatusOf(chosen) : 'none';
         if (email !== contact.email) patch.email = email;
         if (status !== contact.email_status) patch.email_status = status;
-        if (email !== contact.email) patch.email_source_url = chosen ? [...chosen.observations].sort(byNewest).find((o) => o.source_url)?.source_url ?? null : null;
+        if (email !== contact.email) {
+          patch.email_source_url = chosen ? [...chosen.observations].sort(byNewest).find((o) => o.source_url)?.source_url ?? null : null;
+          // A deliverability result belongs to the address that was checked (M7.3).
+          Object.assign(patch, { email_deliverability: 'unknown', email_deliverability_checked_at: null, email_deliverability_provider: null });
+        }
         continue;
       }
       if (field === 'linkedin_url') {

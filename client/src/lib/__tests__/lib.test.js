@@ -3,6 +3,7 @@ import { parseDbDate, humanize } from '../format.js';
 import { suggestType, optionLabel, APPLICATION_STATUSES, MESSAGE_TYPES } from '../constants.js';
 import { toFormValue, fromFormValue } from '../../components/shared/FormFields.jsx';
 import { aiRankAvailability } from '../homeFlow.js';
+import { usageSummary, usagePercent, providerBadge, emailProviderChoices, DELIVERABILITY } from '../providers.js';
 
 describe('format', () => {
   it('parses SQLite UTC timestamps and local dates', () => {
@@ -45,5 +46,28 @@ describe('AI contact ranking availability (M7.1, D6)', () => {
     expect(aiRankAvailability({ ai: { configured: true, contact_consent: false } })).toEqual({ available: false, reason: 'Off: allow AI processing of contact data in Settings first' });
     expect(aiRankAvailability({ ai: { configured: true } }).available).toBe(false); // older server: no consent field → off
     expect(aiRankAvailability({ ai: { configured: true, contact_consent: true } })).toEqual({ available: true, reason: null });
+  });
+});
+
+describe('paid providers (M7.3)', () => {
+  const hunter = { name: 'hunter', label: 'Hunter.io', kind: 'email', unit: 'credits', key_configured: true, consent: true, available: true, blocked_reason: null, usage: { budget: 50, used: 10, reserved: 1, remaining: 39, resets_at: '2027-01-01T00:00:00.000Z' }, actions: { find_email: { cost: 1, available: true }, verify_email: { cost: 0.5, available: false, message: 'Budget used up' } } };
+  it('summarises usage, remaining credits and the UTC reset date', () => {
+    expect(usageSummary(hunter)).toMatch(/^11 of 50 credits used · 39 left · resets (1 Jan|Jan 1) \(UTC\)$/); // locale decides the date order
+    expect(usageSummary({ unit: 'queries', usage: { budget: null, used: 3.5, reserved: 0 } })).toBe('3.5 queries used this month · no limit set');
+    expect(usagePercent(hunter)).toBe(22);
+    expect(usagePercent({ usage: { budget: 0, used: 0, reserved: 0 } })).toBe(100);
+    expect(usagePercent({ usage: { budget: null, used: 1 } })).toBeNull();
+  });
+  it('explains why a provider is blocked', () => {
+    expect(providerBadge(hunter)).toEqual({ tone: 'green', label: 'Available' });
+    expect(providerBadge({ available: false, blocked_reason: 'no_consent' }).label).toBe('Off');
+    expect(providerBadge({ available: false, blocked_reason: 'budget_exhausted' }).label).toBe('Budget used up');
+    expect(providerBadge({ available: false, blocked_reason: 'no_key' }).label).toBe('No API key');
+  });
+  it('lists email providers per action and never a key', () => {
+    const tavily = { name: 'tavily', kind: 'search', available: true };
+    expect(emailProviderChoices([hunter, tavily], 'verify_email')).toEqual([{ name: 'hunter', label: 'Hunter.io', available: false, message: 'Budget used up' }]);
+    expect(emailProviderChoices([hunter], 'find_email')[0].available).toBe(true);
+    expect(DELIVERABILITY.deliverable.hint).toMatch(/does not make the email sendable/);
   });
 });
