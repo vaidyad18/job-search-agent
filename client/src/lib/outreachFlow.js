@@ -81,3 +81,12 @@ export const JOB_STEPS = ['people', 'drafts', 'send'];
 export const jobStepOrDefault = (s) => (JOB_STEPS.includes(s) ? s : 'people');
 /** Map a job step to the progress indicator step. */
 export const flowStepFor = (s) => ({ people: 'people', drafts: 'send', send: 'send' })[jobStepOrDefault(s)];
+
+/**
+ * M8.1 review fix: how an email with an unknown outcome ("sending") can be resolved. When Gmail returned a message id,
+ * the email was sent (only recording it failed), so "It was not sent" is not offered: it would allow a second send.
+ */
+export function resolveChoices(email) {
+  if (email?.status !== 'sending') return [];
+  return email.gmail_message_id ? ['sent'] : ['sent', 'not_sent'];
+}

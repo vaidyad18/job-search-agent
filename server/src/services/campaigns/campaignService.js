@@ -292,7 +292,7 @@ export const campaignService = {
     if (action === 'connection_sent') {
       if (!lo) throw badRequest('Prepare a LinkedIn connection note first');
       if (lo.status === 'draft') throw badRequest('Approve the connection note first');
-      if (lo.status === 'approved') await outreachService.setStatus(lo.id, { status: 'sent' });
+      if (lo.status === 'approved') await outreachService.setStatus(lo.id, { status: 'sent' }, { source: 'campaign' });
       await transition(cc, 'connection_pending', { event: 'connection_sent', note: 'You confirmed the request was sent on LinkedIn', patch: { next_action: 'Check whether they accepted', next_action_at: addDays(7) } });
     } else if (action === 'connection_accepted') {
       cc = await transition(cc, 'connected', { event: 'connection_accepted', note: 'You confirmed the connection was accepted', patch: { next_action: 'Preparing referral message', next_action_at: null } });
@@ -313,7 +313,7 @@ export const campaignService = {
       // replied / not_interested / close: stop the sequence on every channel for this job.
       const outStatus = action === 'replied' ? 'replied' : action === 'not_interested' ? 'unsuccessful' : null;
       for (const o of [lo, eo].filter((x) => x && ['sent', 'no_response'].includes(x.status))) {
-        if (outStatus) await outreachService.setStatus(o.id, { status: outStatus, note });
+        if (outStatus) await outreachService.setStatus(o.id, { status: outStatus, note }, { source: 'campaign' });
         else await followupRepository.closeOpen(o.id, 'skipped');
       }
       for (const o of [lo, eo].filter(Boolean)) await followupRepository.closeOpen(o.id, 'skipped');

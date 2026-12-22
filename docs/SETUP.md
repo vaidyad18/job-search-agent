@@ -173,6 +173,26 @@ npm test --workspace server -- m7
 - They use an in-memory database, synthetic people and fake search, AI, Hunter, Tomba and Gmail providers.
 - No test calls a real provider or sends an email.
 
+## 10. Outreach history (M8.1)
+The contact page has an **Outreach history** card that lists what happened with that person, newest first and grouped by day: drafts, approvals, sends and their outcomes, connection requests, follow-ups, replies and campaign steps. Each entry links to its job. If the person is linked to more than one job, you can filter by job. "Load more" shows older entries.
+
+- It is read-only and built from records the app already keeps. There is no new table, and each interaction appears once.
+- It never shows message bodies, subjects, email addresses or error details. The only free text is a note you typed when recording a status, up to 280 characters.
+- "Needs your check" means Gmail's answer was lost, so the app can't tell whether that email went out. Check Gmail "Sent", then resolve it on the message page. The app never resends it on its own.
+- If Gmail accepted an email but the app couldn't record it, nothing is half-recorded: the email shows "Needs your check" in the same way. Because Gmail confirmed it, the message page offers only "It was sent", so it can't be sent twice.
+
+The same history is also available from the API:
+- `GET /api/contacts/:id/timeline`
+- `GET /api/jobs/:id/outreach-timeline`
+- `GET /api/jobs/:id/campaign/timeline`
+
+Pages hold 25 entries by default and at most 100. See the reverse-engineering doc, section 6c, for the details.
+
+```bash
+npm test --workspace server -- m8
+```
+This runs the M8 server suites with an in-memory database and a fake Gmail. No email is sent.
+
 ## Troubleshooting
 
 | Symptom | Fix |

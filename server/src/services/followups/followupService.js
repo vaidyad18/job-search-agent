@@ -7,13 +7,14 @@ import { contactRepository } from '../../repositories/contactRepository.js';
 import { profileService } from '../profile/profileService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { sendTrackedEmail } from '../gmail/sendService.js';
+import { syncNextDue, completeFollowup, OPEN_FOLLOWUP_STATUSES } from './followupRecording.js';
 import { generateStructured, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, buildFacts, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims } from '../outreach/guardrail.js';
 import { parseJsonFields } from '../../repositories/helpers.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
-const OPEN = ['pending', 'drafted', 'approved'];
+const OPEN = OPEN_FOLLOWUP_STATUSES;
 const parse = (f) => parseJsonFields(f, ['dismissed_flags']);
 
 async function context(f) {
@@ -29,11 +30,6 @@ function flagsFor(ctx, f) {
     .map((c) => ({ text: c.claim_text, dismissed: dismissed.has(c.claim_text) }));
 }
 
-/** Keep outreach.next_followup_at = earliest open follow-up. */
-async function syncNextDue(outreachId, db = getDb()) {
-  const next = await db('followups').where({ outreach_id: outreachId }).whereIn('status', OPEN).min({ d: 'due_date' }).first();
-  await outreachRepository.update(outreachId, { next_followup_at: next?.d ?? null }, db);
-}
 
 export const followupService = {
   async list(q) {
@@ -135,8 +131,17 @@ PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
     if (!confirm_to || confirm_to.toLowerCase() !== String(f.contact_email).toLowerCase()) throw badRequest('Send confirmation does not match the recipient', { code: 'CONFIRMATION_MISMATCH' });
     const o = await outreachRepository.findById(f.outreach_id);
     const first = await emailRepository.lastSentForOutreach(o.id);
-    await sendTrackedEmail({ outreach: o, followupId: id, subject: f.subject, body: f.body, idempotencyKey: `followup:${id}`, threadId: first?.gmail_thread_id ?? null });
-    return this.markDone(id, 'sent');
+    // M8.1: the follow-up is completed in the same transaction that records its email as sent.
+    await sendTrackedEmail({
+      outreach: o,
+      followupId: id,
+      subject: f.subject,
+      body: f.body,
+      idempotencyKey: `followup:${id}`,
+      threadId: first?.gmail_thread_id ?? null,
+      onSent: (trx) => completeFollowup({ id, outreachId: f.outreach_id, status: 'sent' }, trx),
+    });
+    return this.get(id);
   },
 
   /** sent (LinkedIn, sent manually) | completed (handled some other way) | skipped */
@@ -145,11 +150,7 @@ PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
     if (status === 'sent' && f.channel === 'email' && !(await getDb()('email_messages').where({ followup_id: id, status: 'sent' }).first())) {
       throw badRequest('Email follow-ups are marked sent automatically when sent through Gmail');
     }
-    await getDb().transaction(async (trx) => {
-      await followupRepository.update(id, { status, completed_at: trx.fn.now(), skip_reason: status === 'skipped' ? reason || null : null }, trx);
-      await outreachRepository.addEvent(f.outreach_id, `followup_${status}`, { followup_id: id, reason: reason || null }, trx);
-      await syncNextDue(f.outreach_id, trx);
-    });
+    await getDb().transaction((trx) => completeFollowup({ id, outreachId: f.outreach_id, status, reason }, trx));
     return this.get(id);
   },
 };

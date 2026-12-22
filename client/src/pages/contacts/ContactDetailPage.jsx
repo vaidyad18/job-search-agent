@@ -8,6 +8,7 @@ import ProviderActionModal from '../../components/shared/ProviderActionModal.jsx
 import { VerificationBadge, ReviewBadge, EmailBadge } from '../../components/shared/ContactBits.jsx';
 import { MeasureDetails, RelevanceDetails } from '../../components/contacts/Measures.jsx';
 import { PossibleDuplicates } from '../../components/contacts/DuplicateReview.jsx';
+import InteractionTimeline from '../../components/contacts/InteractionTimeline.jsx';
 import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
 import { SELECTION, reviewOne } from '../../lib/peopleReview.js';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -225,6 +226,9 @@ export default function ContactDetailPage() {
                 )}
               </Card>
             </div>
+          </div>
+          <div className="mt-6">
+            <InteractionTimeline contactId={c.id} />
           </div>
           {ack.dialog}
           <ProviderActionModal open={!!providerAction} onClose={() => setProviderAction(null)} contact={c} action={providerAction} providers={consented} onDone={(u) => u && state.setData(u)} />
