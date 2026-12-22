@@ -206,7 +206,11 @@ const TRANSITIONS = {
   unsuccessful: ['sent', 'replied', 'no_response'],
 };
 
-outreachService.setStatus = async function setStatus(id, { status, note }) {
+/**
+ * `source` (M8.1) records who made the change: 'outreach' (you, on the message) or 'campaign' (a campaign action, which
+ * records the same fact as its own campaign event). The timeline uses it to show each interaction exactly once.
+ */
+outreachService.setStatus = async function setStatus(id, { status, note }, { source = 'outreach' } = {}) {
   const o = await outreachRepository.findById(id);
   if (!o) throw notFound('Outreach');
   if (!TRANSITIONS[status]?.includes(o.status)) throw badRequest(`Can't change status from ${o.status} to ${status}`);
@@ -223,7 +227,7 @@ outreachService.setStatus = async function setStatus(id, { status, note }) {
     }
     // A reply or a final outcome closes any open follow-ups.
     if (['replied', 'unsuccessful'].includes(status)) await followupRepository.closeOpen(id, 'skipped', trx);
-    await outreachRepository.addEvent(id, status === 'sent' ? 'marked_sent_manually' : `marked_${status}`, note ? { note } : null, trx);
+    await outreachRepository.addEvent(id, status === 'sent' ? 'marked_sent_manually' : `marked_${status}`, { ...(note ? { note } : {}), source }, trx);
     await syncNextDue(id, trx);
   });
   return this.get(id);

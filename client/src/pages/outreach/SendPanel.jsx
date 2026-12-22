@@ -8,6 +8,7 @@ import { gmailApi } from '../../api/gmail.js';
 import { outreachApi } from '../../api/outreach.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { parseDbDate } from '../../lib/format.js';
+import { resolveChoices } from '../../lib/outreachFlow.js';
 import NeedsCheck from '../../components/contacts/NeedsCheck.jsx';
 import LinkedInPanel from './LinkedInPanel.jsx';
 
@@ -39,13 +40,17 @@ function EmailLog({ o, onChange }) {
           {e.error && <div className="mt-0.5 text-zinc-500">{e.error}</div>}
           {e.status === 'sending' && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="text-zinc-600 dark:text-zinc-400">Check your Gmail “Sent” folder, then:</span>
+              <span className="text-zinc-600 dark:text-zinc-400">
+                {resolveChoices(e).includes('not_sent') ? 'Check your Gmail “Sent” folder, then:' : 'Gmail confirmed this email was sent. Record it:'}
+              </span>
               <Button size="sm" variant="secondary" onClick={() => resolve(e, 'sent')}>
                 It was sent
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => resolve(e, 'not_sent')}>
-                It was not sent
-              </Button>
+              {resolveChoices(e).includes('not_sent') && (
+                <Button size="sm" variant="secondary" onClick={() => resolve(e, 'not_sent')}>
+                  It was not sent
+                </Button>
+              )}
             </div>
           )}
         </li>

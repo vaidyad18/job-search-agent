@@ -11,6 +11,8 @@ import { discoverSchema, linkContactSchema, peopleRunSchema, peopleRunListQuery,
 import { reviewService } from '../services/contacts/reviewService.js';
 import { z } from 'zod';
 import { targetingService } from '../services/discovery/targeting/targetingService.js';
+import { timelineService } from '../services/timeline/timelineService.js';
+import { jobTimelineQuery } from '../schemas/timeline.js';
 import { targetingUpdateSchema } from '../schemas/targeting.js';
 
 const router = Router();
@@ -49,6 +51,8 @@ router.post('/:id/discover', validate({ params: idParam, body: discoverSchema })
 router.post('/:id/people/runs', validate({ params: idParam, body: peopleRunSchema }), async (req, res) => res.status(202).json(await peopleRunControl.start(req.valid.params.id, req.valid.body)));
 router.get('/:id/people/runs', validate({ params: idParam, query: peopleRunListQuery }), async (req, res) => res.json(await peopleRunControl.list(req.valid.params.id, req.valid.query)));
 // People targeting (M7.4): suggestions (with evidence) and your edits, kept separate. PUT changes only what you send.
+// M8.1: read-only outreach history for a job (optionally one contact).
+router.get('/:id/outreach-timeline', validate({ params: idParam, query: jobTimelineQuery }), async (req, res) => res.json(await timelineService.forJob(req.valid.params.id, req.valid.query)));
 router.get('/:id/people/targeting', validate({ params: idParam }), async (req, res) => res.json(await targetingService.get(req.valid.params.id)));
 router.put('/:id/people/targeting', validate({ params: idParam, body: targetingUpdateSchema }), async (req, res) => res.json(await targetingService.update(req.valid.params.id, req.valid.body)));
 export default router;

@@ -1029,6 +1029,89 @@ M7.7 checks M7.1–M7.6 together. It fixes one race, adds a warning for stale ap
 - [x] M7.6 review UI
 - [x] M7.7 race fix, stale-approval warning, migration, security and end-to-end validation, docs
 
+## 6c. M8 Outreach
+
+### M8.1 Outreach data model and interaction timeline (implemented 2026-12-22)
+
+**Decision (approved).** There is no new interaction table. The timeline is a read model, one query over the records that already exist. Each logical interaction has exactly one owning record, and only that owner is shown. Mirrors are recognised by explicit relationships (ids, foreign keys, event types and a `source` tag), never by matching timestamps.
+
+**Event ownership**
+
+| Owner | What it owns | Entry types |
+|---|---|---|
+| `email_messages` | Every Gmail send attempt and its outcome, one row per attempt (unique idempotency key) | `email_sent`, `email_send_failed`, `email_send_unknown`, and the same with `followup_` for follow-up and referral emails |
+| `outreach_events` | Drafting, editing, approval and status changes you record on a message | `draft_created`, `draft_regenerated`, `draft_edited`, `approved`, `marked_sent` ("Connection request sent" for a LinkedIn connection note), `followup_recorded` (LinkedIn only), `response_recorded`, `no_response_recorded`, `marked_unsuccessful` |
+| `campaign_events` | Campaign-only facts | `connection_accepted`, `response_recorded`, `not_interested`, `closed` |
+
+**Mirrors that are never shown** (mirror → owner):
+- outreach `sent`, `send_failed`, `send_resolved` → that attempt's `email_messages` row. A user's resolution of an uncertain send is linked by `send_resolved.payload.email_id` and shown as the row's outcome: `confirmed_by_you` or `marked_not_sent`.
+- outreach `followup_sent` on an email outreach → the follow-up's `email_messages` row (`followup_id`).
+- campaign `email_sent` → the `email_messages` row. Its note holds the recipient address, so it is never read.
+- campaign `drafts_generated` → outreach `generated`.
+- campaign `reply_recorded` (the campaign syncing a reply you recorded on the message) → outreach `marked_replied`.
+- campaign `connection_sent` → outreach `marked_sent_manually`.
+- campaign `referral_sent` → outreach `followup_sent` (LinkedIn).
+- outreach `marked_replied` / `marked_unsuccessful` written by a campaign action → campaign `replied` / `not_interested`. Since M8.1, `outreachService.setStatus` tags each status event with `payload.source`, either `outreach` or `campaign`; the HTTP route cannot set it. Older events have no tag; they are treated as mirrors when the same contact has the matching campaign event in the campaign for the same job.
+
+**Never shown (internal or noisy):** `claim_dismissed` (its payload holds claim text), `followup_scheduled`, `followup_drafted`, `followup_skipped` and `referral_drafted`.
+
+**Fields.** Each entry is built from an explicit allowlist: `id` (`email-N`, `event-N` or `campaign-N`), `type`, `label`, `occurred_at` (ISO, UTC), `channel`, `outcome`, `job {id, title, company}`, `campaign_id`, `outreach_id`, `contact_id` and `note`. The note is read only from events whose note you typed, and is capped at 280 characters. The query never selects these fields: bodies, subjects, recipient or sender addresses, errors, Gmail ids, idempotency keys, claim text, AI instructions or any other payload field.
+
+**APIs.** All three are read-only, need a signed-in session, and fall under the global `/api` rate limit. Their query parameters are validated with zod.
+- `GET /api/contacts/:id/timeline?job_id&cursor&limit` returns `{ contact_id, summary, items, next_cursor }`. The `summary` has one entry per job: its job, the outreach status on each channel, the campaign state and the last interaction.
+- `GET /api/jobs/:id/outreach-timeline?contact_id&cursor&limit` returns `{ job_id, items, next_cursor }`.
+- `GET /api/jobs/:id/campaign/timeline?cursor&limit` returns `{ job_id, campaign_id, items, next_cursor }`. If the job has no campaign, `campaign_id` is null and the list is empty.
+- Errors:
+  - An unknown contact or job, including in the `job_id` or `contact_id` filter, returns 404.
+  - Malformed ids, a malformed cursor or a `limit` outside 1–100 return 400.
+
+**Pagination and ordering.** Entries are sorted newest first by `occurred_at`, then rank, then source, then record id. Pagination uses a keyset cursor, so a page never repeats or skips an entry when new ones arrive.
+- `limit` defaults to 25, with a maximum of 100.
+- The cursor is opaque: base64url JSON `{t, r, s, i}`, checked against a strict schema. `t` must be exactly the stored form `YYYY-MM-DD HH:MM:SS`, because it is compared as text.
+- Rank sets the logical order of entries that share a timestamp, which SQLite stores to the second: drafting and approval 20 < sending or marked sent 40 < connection accepted 50 < follow-up 60 < response or status mark 70 < not interested 80 < closed 90. Within one rank and source, the record id keeps the real order.
+
+**Migration `20261223000019_outreach_timeline.js`** (reversible; it adds indexes only):
+- Indexes on `outreach_events (outreach_id, created_at)`, `email_messages (outreach_id, created_at)`, `campaign_events (campaign_contact_id, created_at)` and `campaign_contacts (contact_id)`.
+- A partial unique index `outreach_events_one_sent_per_outreach`, which allows at most one `sent` event per outreach.
+- Before creating anything, it checks for an outreach that already has more than one `sent` event. If it finds one, it stops with a message that names the outreach and changes nothing.
+
+**Atomic send recording.** The Gmail call cannot be part of a database transaction, and nothing claims it is. What is atomic is the database recording that follows a confirmed Gmail success:
+1. Gmail accepts the email.
+2. In one transaction, the app records:
+   - The email row as `sent`, with its Gmail ids.
+   - For a first email: the outreach as `sent`, its single `sent` event, and the first follow-up.
+   - For a follow-up email: the follow-up as `sent`, its `followup_sent` event and the next due date.
+3. If the transaction fails, all of it rolls back:
+   - The email row stays `sending`, keeps the Gmail ids, and carries a note asking you to check Gmail "Sent".
+   - The API returns `SEND_RECORDING_FAILED`.
+   - Nothing is resent: the next attempt returns `SEND_IN_PROGRESS` until you resolve it.
+
+Other send outcomes:
+- **Definite failure** (Gmail said no): the row is recorded as `failed` and the outreach is never marked sent. Its idempotency key is released, so a retry is a new attempt that you start yourself.
+- **Unknown outcome** (for example, a lost connection): the row stays `sending` and is never retried automatically. You resolve it explicitly with `POST /api/outreach/:id/emails/resolve`, which also runs in one transaction. "Sent" records everything listed in step 2. "Not sent" marks the row failed and releases the key. "Not sent" is refused (409 `GMAIL_CONFIRMED_SENT`) for an email Gmail returned a message id for, since Gmail confirmed it was sent; the send panel then offers only "It was sent". This keeps a sent email from ever being sent again.
+
+Unchanged: the send checks (approval, eligibility, the recipient confirmation, `EMAIL_SENDING`, the daily limit), idempotency keys, Gmail scopes and the M7 safeguards.
+
+**UI.** The contact page has an **Outreach history** card (`InteractionTimeline.jsx`):
+- Entries are newest first and grouped by day.
+- Each entry shows an icon and a label, the time, a link to the job, a channel badge, an outcome badge and your note.
+- A summary lists each job, and a job filter appears when the person is linked to more than one job.
+- "Load more" fetches the next page.
+- It has loading, empty and error states, with a retry on error.
+- It shows only the allowlisted fields: never a body, subject or address.
+
+**Tests:**
+- `server/test/m8Timeline.test.js` (16): the three timelines, ordering and pagination, every mirrored pair, legacy records, ids and cursors, sign-in, sensitive-field exclusion, and migration rollback and reapplication with data, including the duplicate guard.
+- `server/test/m8SendRecording.test.js` (12): a send recorded once, retries, two simultaneous resolutions, refusing "not sent" for an email Gmail confirmed, the unique `sent` index, follow-up completion, definite failure, unknown outcome and its resolution, the crash gap for the first email, the resolution and a follow-up, and sending off by default.
+- `client/src/lib/__tests__/timeline.test.js` (14), including which choices are offered for an email with an unknown outcome.
+
+All of these use synthetic data, an in-memory database and a fake Gmail.
+
+**Known limitations:**
+- Timestamps are stored to the second.
+- Rank orders entries in the same second by logical stage, not by wall-clock order across tables.
+- The timeline shows what the app recorded. It does not read Gmail, so a reply is shown only once you record it.
+
 
 ---
 

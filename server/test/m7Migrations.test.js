@@ -13,7 +13,8 @@ const M7 = ['20261222000014_contact_evidence.js', '20261222000015_people_runs.js
 const M7_TABLES = ['contact_observations', 'contact_suppressions', 'people_search_runs', 'provider_usage', 'provider_reservations', 'job_people_targets'];
 
 async function downM7() {
-  for (let i = 0; i < M7.length; i++) await db().migrate.down();
+  // Later migrations (M8.1 onwards) come off first; stop once no M7 migration is applied.
+  while ((await db()('knex_migrations').whereIn('name', M7).count({ n: '*' }).first()).n > 0) await db().migrate.down();
 }
 const applied = async () => (await db()('knex_migrations').orderBy('id').pluck('name')).filter((n) => M7.includes(n));
 const checks = async () => ({ fk: await db().raw('PRAGMA foreign_key_check'), integrity: (await db().raw('PRAGMA integrity_check'))[0].integrity_check, foreignKeys: (await db().raw('PRAGMA foreign_keys'))[0].foreign_keys });
