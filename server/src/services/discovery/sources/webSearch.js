@@ -37,7 +37,7 @@ export default {
       for (const p of people) {
         const ev = evidenceAround(text, p.full_name, 200) || '';
         if (!ev.toLowerCase().includes(company.name.toLowerCase())) continue; // must be tied to the company on the page
-        candidates.push({ ...p, verification_status: 'verified_public', confidence: 0.55, source: { type: 'search_api', url: page.url, evidence: ev, fields: ['full_name', p.designation && 'designation'].filter(Boolean) } });
+        candidates.push({ ...p, confidence: 0.55, source: { type: 'search_api', origin: 'third_party', url: page.url, evidence: ev, fields: ['full_name', p.designation && 'designation'].filter(Boolean) } });
       }
     }
     notes.push(`Read ${urls.length} public page(s)`);

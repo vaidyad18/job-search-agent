@@ -41,7 +41,13 @@ export const contactRepository = {
   update: (id, data, db = getDb()) => db('contacts').where({ id }).update({ ...data, updated_at: db.fn.now() }),
   delete: (id, db = getDb()) => db('contacts').where({ id }).del(),
 
-  addSource: (row, db = getDb()) => db('contact_sources').insert({ ...row, fields_supported: JSON.stringify(row.fields_supported || []) }),
+  async addSource(row, db = getDb()) {
+    const [id] = await db('contact_sources').insert({ ...row, fields_supported: JSON.stringify(row.fields_supported || []) });
+    return id;
+  },
+  /** The existing source row with this type and URL (the same source is never stored twice for a contact). */
+  findSource: (contactId, source_type, source_url, db = getDb()) =>
+    db('contact_sources').where({ contact_id: contactId, source_type }).andWhere((w) => (source_url ? w.where({ source_url }) : w.whereNull('source_url'))).orderBy('id').first(),
   async sources(contactId, db = getDb()) {
     return (await db('contact_sources').where({ contact_id: contactId }).orderBy('id')).map((r) => parseJsonFields(r, ['fields_supported']));
   },

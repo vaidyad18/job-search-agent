@@ -1,6 +1,6 @@
 import { fetchPage } from '../../../utils/http.js';
 import { htmlToText } from '../../jobs/text.js';
-import { jsonLdPeople, aiPeople, linkedInNear, evidenceAround } from '../people.js';
+import { jsonLdPeople, aiPeople, linkedInNear, evidenceAround, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
 import { publicEmailStatus } from '../email.js';
 import { emailsNearName, emailMatchesName } from '../emailFinder.js';
 
@@ -34,6 +34,7 @@ export default {
       const people = [...jsonLdPeople(page.body)];
       const ai = await aiPeople(text, company.name);
       if (ai.error) notes.push(`AI extraction failed on ${page.url}: ${ai.error}`);
+      if (ai.consentMissing && !notes.includes(AI_CONTACT_CONSENT_MESSAGE)) notes.push(AI_CONTACT_CONSENT_MESSAGE);
       for (const p of ai.people) if (!people.some((x) => x.full_name.toLowerCase() === p.full_name.toLowerCase())) people.push(p);
       for (const p of people) {
         const linkedin_url = p.linkedin_url || linkedInNear(page.body, p.full_name, people.map((x) => x.full_name));
@@ -44,7 +45,6 @@ export default {
           linkedin_url,
           email: p.email || null,
           email_status: publicEmailStatus(p.email, { companyDomain: company.domain, sourceUrl: page.url, companyControlled: true }),
-          verification_status: 'verified_public',
           confidence: 0.8,
           source: { type: 'team_page', url: page.url, evidence: evidenceAround(text, p.full_name), fields: ['full_name', p.designation && 'designation', linkedin_url && 'linkedin_url', p.email && 'email'].filter(Boolean) },
         });

@@ -3,6 +3,15 @@ import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { peopleOutput, PEOPLE_SYSTEM, buildPeoplePrompt } from '../../ai/prompts/peopleExtraction.js';
 import { normalizeLinkedInProfile } from '../../utils/normalize.js';
 import { logger } from '../../config/logger.js';
+import { settingsRepository } from '../../repositories/settingsRepository.js';
+
+/**
+ * D6 (M7.1): page text containing people's names, and contact details for ranking, go to an AI provider only after you
+ * turn on "AI processing of contact data" in Settings. This is separate from ai_data_consent (your own profile data
+ * sent to a cloud provider) and applies to every provider, local or cloud. Off by default.
+ */
+export const AI_CONTACT_CONSENT_MESSAGE = 'AI processing of contact data is off — turn it on in Settings to let AI read names from pages and rank contacts';
+export const aiContactConsent = async () => (await settingsRepository.get('ai_contact_consent')) === true;
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -35,6 +44,7 @@ export function jsonLdPeople(html) {
  */
 export async function aiPeople(text, company) {
   if (!getAiProvider().configured || text.length < 40) return { people: [], aiUsed: false };
+  if (!(await aiContactConsent())) return { people: [], aiUsed: false, consentMissing: true };
   try {
     const { people } = await generateStructured({ purpose: 'people_extraction', system: PEOPLE_SYSTEM, prompt: buildPeoplePrompt({ text, company }), schema: peopleOutput });
     const hay = norm(text);

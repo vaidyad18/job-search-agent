@@ -1,4 +1,4 @@
-import { aiPeople, evidenceAround } from '../people.js';
+import { aiPeople, evidenceAround, AI_CONTACT_CONSENT_MESSAGE } from '../people.js';
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const MAILBOX = /^(careers?|jobs?|recruit\w*|talent\w*|hr|hiring|people|apply|resumes?|cv|work|join\w*)$/i;
@@ -13,8 +13,8 @@ export default {
     if (!text.trim()) return { candidates, notes: ['No job description saved — nothing to scan. Other sources still search by company and role; add the JD later to include it.'] };
     const source = (needle, fields) => ({ type: 'job_posting', url: job.job_url, evidence: evidenceAround(text, needle), fields });
 
-    const { people, aiUsed, dropped, error } = await aiPeople(text, company.name);
-    if (!aiUsed) notes.push(error ? `AI name extraction failed: ${error}` : 'AI not configured — only email addresses were scanned');
+    const { people, aiUsed, dropped, error, consentMissing } = await aiPeople(text, company.name);
+    if (!aiUsed) notes.push(error ? `AI name extraction failed: ${error}` : consentMissing ? `${AI_CONTACT_CONSENT_MESSAGE}. Only named hiring contacts and email addresses were scanned.` : 'AI not configured — only email addresses were scanned');
     if (dropped) notes.push(`${dropped} AI-suggested name(s) were dropped because they don't appear verbatim in the posting`);
 
     for (const h of job.hiring_contacts || []) {
@@ -26,7 +26,9 @@ export default {
       const parts = p.full_name.toLowerCase().split(/\s+/);
       const email = emails.find((e) => parts.some((t) => t.length > 2 && e.split('@')[0].includes(t)));
       if (email) usedEmails.add(email);
-      candidates.push({ ...p, email: email || null, email_status: email ? 'verified_public' : 'none', verification_status: 'verified_public', confidence: 0.9, source: source(p.full_name, ['full_name', p.designation && 'designation', email && 'email'].filter(Boolean)) });
+      // Trust is decided centrally (services/contacts/trust.js): the employer's posting is company-controlled, and an
+      // email there is "verified" only if it is on the company's domain.
+      candidates.push({ ...p, email: email || null, confidence: 0.9, source: source(p.full_name, ['full_name', p.designation && 'designation', email && 'email'].filter(Boolean)) });
     }
     for (const email of emails.filter((e) => !usedEmails.has(e))) {
       const local = email.split('@')[0];
@@ -38,8 +40,7 @@ export default {
         full_name: `${company.name} hiring inbox`,
         designation: 'Recruiting team inbox (not an individual)',
         email,
-        email_status: 'verified_public', // published by the employer in its own job posting
-        verification_status: 'verified_public',
+        synthetic_name: true, // the name and title are labels this app wrote, not observed values
         confidence: 0.9,
         notes: 'Team mailbox published in the job posting.',
         source: source(email, ['email']),

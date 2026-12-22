@@ -624,7 +624,7 @@ All routes are under `/api`, return JSON, and require `X-Requested-With: job-age
 |---|---|
 | `TOKEN_ENCRYPTION_KEY` | 64 hex chars; encrypts the Gmail refresh token |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-flash-latest`) | AI |
-| `SEARCH_PROVIDER` (`none\|tavily\|serper\|brave\|google_cse`) + key(s) | Web search |
+| `SEARCH_PROVIDER` (`none\|tavily\|serper\|brave`) + key(s) | Web search |
 | `SEARCH_MAX_QUERIES` (12), `EMAIL_SEARCH_MAX_QUERIES` (16), `EMAIL_SEARCH_MAX_CONTACTS` (12) | Per-run limits |
 | `GITHUB_TOKEN` | Higher GitHub rate limit |
 | `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional email finders |

@@ -214,7 +214,7 @@ Personal AI job-outreach agent (inspired by Uplers' HAPPPY Agent). Flow:
   - `role_category` is derived from the level.
   - Eligibility now uses `email_status ∈ {verified_public, user_confirmed}` + approved. `verification_status` now describes identity/profile verification.
   - `upsertDiscovered` only fills blanks, upgrades an email's status via `EMAIL_RANK`, and never replaces a different existing email.
-- **Search** (`integrations/search`): providers tavily/serper/brave/google_cse; client-side spacing; `search.many` tolerates failures and stops after a 429; `__setSearchConfigured` test hook. `utils/http.js#requestJson` has a timeout and one retry on 429/5xx/network errors; sleeps are 0 in tests.
+- **Search** (`integrations/search`): providers tavily/serper/brave (Google CSE removed in M7.1); client-side spacing; `search.many` tolerates failures and stops after a 429; `__setSearchConfigured` test hook. `utils/http.js#requestJson` has a timeout and one retry on 429/5xx/network errors; sleeps are 0 in tests.
 - **Sources** (`services/discovery/sources`):
   - `job_posting`: also uses `job.hiring_contacts`
   - `linkedin_search`: results only; current company required, "former/ex-" rejected

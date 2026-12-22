@@ -13,7 +13,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS } from '../../lib/constants.js';
 import { humanize } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
-import { SOURCE_LABEL } from '../../lib/homeFlow.js';
+import { SOURCE_LABEL, aiRankAvailability } from '../../lib/homeFlow.js';
 
 const ROLE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -47,7 +47,7 @@ export default function DiscoverContactsPage() {
     return { job, contacts, meta };
   }, [jobId]);
   const [selected, setSelected] = useState(null);
-  const [opts, setOpts] = useState({ include_excluded: false, email_lookup: false, ai_rank: true });
+  const [opts, setOpts] = useState({ include_excluded: false, email_lookup: false, ai_rank: false });
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -255,8 +255,11 @@ export default function DiscoverContactsPage() {
                   ))}
                   <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
                     <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={opts.ai_rank && meta.ai.configured} disabled={!meta.ai.configured} onChange={(e) => setOpts((o) => ({ ...o, ai_rank: e.target.checked }))} />
-                      <span>AI relevance ranking{!meta.ai.configured && <span className="block text-xs text-zinc-500">AI not configured</span>}</span>
+                      <input type="checkbox" className="mt-1" checked={opts.ai_rank && aiRankAvailability(meta).available} disabled={!aiRankAvailability(meta).available} onChange={(e) => setOpts((o) => ({ ...o, ai_rank: e.target.checked }))} />
+                      <span>
+                        AI relevance ranking
+                        {aiRankAvailability(meta).reason && <span className="block text-xs text-zinc-500">{aiRankAvailability(meta).reason}</span>}
+                      </span>
                     </label>
                     <label className="flex items-start gap-2">
                       <input type="checkbox" className="mt-1" checked={opts.email_lookup} disabled={!meta.email_lookup.configured} onChange={(e) => setOpts((o) => ({ ...o, email_lookup: e.target.checked }))} />

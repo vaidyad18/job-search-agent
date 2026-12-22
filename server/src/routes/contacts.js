@@ -14,8 +14,11 @@ router.patch('/:id', validate({ params: idParam, body: patchOf(contactUpdateSche
 router.post('/:id/review', validate({ params: idParam, body: z.object({ review_status: z.enum(REVIEW_STATUSES) }) }), async (req, res) =>
   res.json(await contactService.update(req.valid.params.id, { review_status: req.valid.body.review_status }))
 );
-router.delete('/:id', validate({ params: idParam }), async (req, res) => {
-  await contactService.remove(req.valid.params.id);
+// ?forget=true: "Delete and forget" — removes the person's readable data and keeps only hashed identity keys so
+// discovery won't bring them back (D9). Without it, deletion works as before.
+const deleteQuery = z.object({ forget: z.enum(['true', 'false']).optional() });
+router.delete('/:id', validate({ params: idParam, query: deleteQuery }), async (req, res) => {
+  await contactService.remove(req.valid.params.id, { forget: req.valid.query.forget === 'true' });
   res.status(204).end();
 });
 export default router;

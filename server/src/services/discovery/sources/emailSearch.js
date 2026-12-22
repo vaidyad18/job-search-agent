@@ -90,7 +90,7 @@ export default {
         for (const it of items) {
           if (SOCIAL.test(it.url)) continue;
           const text = `${it.title}\n${it.snippet}\n${it.content || ''}`;
-          docs.push({ url: it.url, text });
+          docs.push({ url: it.url, text, snippetOnly: !it.content }); // without page content this is only the search engine's text
           const promising = sameOrgDomain(domainFromUrl(it.url), d) || text.includes(`@${d}`) || /speaker|author|team|people|contact/i.test(`${it.title} ${it.url}`);
           if (!it.content && promising && !toFetch.includes(it.url) && !docs.some((x) => x.url === it.url && x.full)) toFetch.push(it.url);
         }
@@ -107,7 +107,9 @@ export default {
       notes.push('No search provider configured — only company pages were scanned (set SEARCH_PROVIDER for much better email coverage)');
     }
 
-    // 3. Extract + attribute
+    // 3. Extract + attribute. Full page text first, so an address is attributed from the page rather than from a
+    // search snippet of it when both are available (the stronger source decides its status).
+    docs.sort((a, b) => Number(!!a.snippetOnly) - Number(!!b.snippetOnly));
     const statusFor = (url) => (sameOrgDomain(domainFromUrl(url), d) ? 'verified_public' : 'public_unverified');
     const found = new Map();
     const candidates = [];
@@ -124,14 +126,15 @@ export default {
         const name = owner?.full_name || nameForEmail(doc.text, email);
         let cand;
         if (name) {
-          cand = { full_name: name, designation: owner ? undefined : designationNear(doc.text, name), email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.6 };
+          cand = { full_name: name, designation: owner ? undefined : designationNear(doc.text, name), email, email_status: statusFor(doc.url), email_source_url: doc.url, confidence: 0.6 };
         } else if (HIRING_MAILBOX.test(local)) {
-          cand = { full_name: `${company.name} hiring inbox`, designation: 'Recruiting team inbox (not an individual)', email, email_status: statusFor(doc.url), email_source_url: doc.url, verification_status: 'verified_public', confidence: 0.7, notes: 'Team mailbox published publicly.' };
+          cand = { full_name: `${company.name} hiring inbox`, designation: 'Recruiting team inbox (not an individual)', synthetic_name: true, email, email_status: statusFor(doc.url), email_source_url: doc.url, confidence: 0.7, notes: 'Team mailbox published publicly.' };
         } else {
           unattributed++;
           continue;
         }
-        cand.source = { type: sameOrgDomain(domainFromUrl(doc.url), d) ? 'company_website' : 'search_api', url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name', cand.designation && 'designation'].filter(Boolean) };
+        // A search result's text is a snippet even when the URL is the company's; only fetched page text counts as the page.
+        cand.source = { type: sameOrgDomain(domainFromUrl(doc.url), d) ? 'company_website' : 'search_api', ...(doc.snippetOnly ? { origin: 'search_snippet' } : {}), url: doc.url, evidence: `Email ${email} published at ${doc.url}`, fields: ['email', !owner && 'full_name', cand.designation && 'designation'].filter(Boolean) };
         found.set(email, cand);
         candidates.push(cand);
       }

@@ -22,3 +22,20 @@ export const SENDABLE_EMAIL_STATUSES = ['verified_public', 'user_confirmed'];
 export const SENIORITY_LEVELS = ['intern', 'entry', 'mid', 'senior', 'staff', 'principal', 'lead', 'manager', 'director'];
 export const SALARY_PERIODS = ['year', 'month', 'hour'];
 export const FIELD_STATUSES = ['explicit', 'inferred', 'not_found'];
+
+// M7.1 evidence model. Each displayed contact field resolves to one observation with its own origin and trust.
+/** Contact fields that carry their own provenance (contact_observations.field). */
+export const OBSERVED_FIELDS = ['full_name', 'designation', 'department', 'company', 'location', 'email', 'linkedin_url', 'github_username'];
+/**
+ * Where a source's information comes from (contact_sources.origin / contact_observations.origin):
+ *  company_controlled — the employer's own site or job posting; self_published — the person's own profile (e.g. GitHub);
+ *  third_party — someone else's page; search_snippet — a search engine's result text; data_provider — Hunter/Tomba;
+ *  user — entered or confirmed by you; inferred — produced by the app (patterns, labels), never observed;
+ *  legacy — recorded before M7, original source not certain.
+ */
+export const CONTACT_ORIGINS = ['company_controlled', 'self_published', 'third_party', 'search_snippet', 'data_provider', 'user', 'inferred', 'legacy'];
+/** Trust label of one observed value. Only user_confirmed and verified emails map to sendable email statuses. */
+export const FIELD_TRUST = ['user_confirmed', 'verified', 'public', 'inferred'];
+export const OBSERVATION_STATES = ['active', 'superseded', 'user_rejected'];
+export const EMPLOYMENT_STATUSES = ['current', 'possibly_former', 'former', 'unknown'];
+export const EMAIL_DELIVERABILITY = ['unknown', 'deliverable', 'risky', 'undeliverable'];

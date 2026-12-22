@@ -75,6 +75,7 @@ describe('manual contacts', () => {
 describe('discovery', () => {
   it('job posting: grounded AI names, attributes personal email, adds team inbox, drops hallucinations', async () => {
     const job = await makeJob();
+    await api.patch('/api/settings').send({ ai_contact_consent: true }); // D6: AI reads names from pages only with consent
     getAiProvider().enqueue({ people: [{ full_name: 'Priya Sharma', designation: 'Technical Recruiter' }, { full_name: 'John Fabricated', designation: 'CTO' }] });
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['job_posting'] });
     expect(res.status).toBe(200);
@@ -85,7 +86,7 @@ describe('discovery', () => {
     expect(names).toContain('Priya Sharma');
     expect(names).not.toContain('John Fabricated');
     const priya = res.body.contacts.linked.find((c) => c.full_name === 'Priya Sharma');
-    expect(priya).toMatchObject({ email: 'priya.sharma@acme.com', verification_status: 'verified_public', review_status: 'pending', role_category: 'recruiter', can_email: false });
+    expect(priya).toMatchObject({ email: 'priya.sharma@acme.com', email_status: 'verified_public', verification_status: 'verified_public', review_status: 'pending', role_category: 'recruiter', can_email: false });
     expect(priya.sources[0].source_type).toBe('job_posting');
     expect(names.some((n) => /hiring inbox/.test(n))).toBe(true);
     // ranking: recruiter first
@@ -100,6 +101,7 @@ describe('discovery', () => {
 
   it('team page: JSON-LD + AI people, LinkedIn association, respects missing pages', async () => {
     const job = await makeJob();
+    await api.patch('/api/settings').send({ ai_contact_consent: true });
     const html = `<html><body><script type="application/ld+json">{"@type":"Person","name":"Ana Gomez","jobTitle":"Head of Engineering"}</script>
       <div class="card"><h3>Ben Ito</h3><p>Senior Software Engineer</p><a href="https://www.linkedin.com/in/ben-ito">LinkedIn</a></div>
       <div class="card"><h3>Ana Gomez</h3><p>Head of Engineering</p></div></body></html>`;
@@ -131,7 +133,8 @@ describe('discovery', () => {
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['github'] });
     expect(res.body.results[0].notes.join(' ')).toMatch(/acmehq/);
     expect(res.body.contacts.linked).toHaveLength(1);
-    expect(res.body.contacts.linked[0]).toMatchObject({ full_name: 'Carla Diaz', email: 'carla@acme.com', github_username: 'dev1', verification_status: 'verified_public' });
+    // A GitHub profile is self-published: public, not verified (M7.1 trust correction).
+    expect(res.body.contacts.linked[0]).toMatchObject({ full_name: 'Carla Diaz', email: 'carla@acme.com', email_status: 'public_unverified', github_username: 'dev1', verification_status: 'none' });
     const company = await api.get(`/api/companies/${job.company_id}`);
     expect(company.body.github_org).toBe('acmehq');
   });

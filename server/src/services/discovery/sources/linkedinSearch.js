@@ -92,10 +92,9 @@ export default {
         seen.add(key);
         candidates.push({
           ...p,
-          verification_status: 'verified_public',
           confidence: 0.6,
           notes: `Public LinkedIn profile found via ${search.provider()} search (snippet may be out of date).`,
-          source: { type: 'search_api', url: p.linkedin_url, evidence: `Search: ${query} → ${p.evidence}`, fields: ['full_name', p.designation && 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
+          source: { type: 'search_api', origin: 'search_snippet', url: p.linkedin_url, evidence: `Search: ${query} → ${p.evidence}`, fields: ['full_name', p.designation && 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
         });
       }
     }

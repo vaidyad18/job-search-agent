@@ -8,7 +8,7 @@ import { contactsApi } from '../../api/contacts.js';
 import { jobsApi } from '../../api/jobs.js';
 import { campaignsApi } from '../../api/campaigns.js';
 import { panelUrl } from '../layout/navigation.js';
-import { clearSearchMark, defaultDiscoverySources, markSearchStarted, peopleCounts, rankPeople, searchMaybeRunning, unavailableSources } from '../../lib/homeFlow.js';
+import { aiRankAvailability, clearSearchMark, defaultDiscoverySources, markSearchStarted, peopleCounts, rankPeople, searchMaybeRunning, unavailableSources } from '../../lib/homeFlow.js';
 import { MAX_BATCH, ROLE_GROUPS, filterPeople, recipientState, selectableIds, unsentDrafts } from '../../lib/outreachFlow.js';
 import { cn } from '../../lib/cn.js';
 
@@ -158,7 +158,7 @@ export default function PeopleStep({ jobId, autoDiscover, onAutoDiscoverConsumed
     setMaybeSince(null);
     markSearchStarted(jobId);
     try {
-      const res = await contactsApi.discover(jobId, { sources, ai_rank: !!meta.ai?.configured, email_lookup: false, include_excluded: false });
+      const res = await contactsApi.discover(jobId, { sources, ai_rank: aiRankAvailability(meta).available, email_lookup: false, include_excluded: false });
       setResults(res.results);
       state.setData((d) => ({ ...d, contacts: res.contacts }));
       setSelected(new Set());

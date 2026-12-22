@@ -454,7 +454,8 @@ describe('migration', () => {
     await api.post('/api/job-feed').send({ company: { name: 'Acme' }, title: 'Backend Engineer' });
     await api.get('/api/job-feed');
     expect(Number((await db()('job_matches').count({ n: '*' }).first()).n)).toBe(1);
-    await db().migrate.down();
+    await db().migrate.down(); // M7.1 (contact evidence)
+    await db().migrate.down(); // M5 (job matching)
     expect(await db().schema.hasTable('job_matches')).toBe(false);
     expect(await db().schema.hasColumn('job_source_postings', 'link_reason')).toBe(false);
     expect(await db().schema.hasTable('job_source_postings')).toBe(true);

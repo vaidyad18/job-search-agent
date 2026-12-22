@@ -1,6 +1,11 @@
 import { env, searchConfigured } from '../../config/env.js';
 import { requestJson } from '../../utils/http.js';
 import { AppError } from '../../utils/errors.js';
+import { logger } from '../../config/logger.js';
+
+/** Google Custom Search was removed in M7.1 (closed to new customers; its web search ends on 1 January 2027). */
+export const REMOVED_PROVIDER_MESSAGE = 'Google Custom Search has been removed (Google is ending its web search on 1 January 2027). Search is off: set SEARCH_PROVIDER to tavily, serper or brave.';
+if (env.SEARCH_PROVIDER_REMOVED) logger.warn(REMOVED_PROVIDER_MESSAGE);
 
 /**
  * Web search providers (all optional, configured by env). Each returns [{ title, url, snippet }].
@@ -30,10 +35,6 @@ const PROVIDERS = {
     const data = await requestJson(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${num}`, { headers: { 'X-Subscription-Token': env.BRAVE_SEARCH_API_KEY } });
     return (data?.web?.results || []).map((r) => ({ title: r.title, url: r.url, snippet: r.description }));
   },
-  google_cse: async (q, { num }) => {
-    const data = await requestJson(`https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(env.GOOGLE_CSE_API_KEY)}&cx=${encodeURIComponent(env.GOOGLE_CSE_ID)}&q=${encodeURIComponent(q)}&num=${Math.min(10, num)}`);
-    return (data?.items || []).map((r) => ({ title: r.title, url: r.link, snippet: r.snippet }));
-  },
 };
 
 let lastCall = 0;
@@ -57,7 +58,9 @@ export const search = {
     const wait = lastCall + MIN_INTERVAL_MS - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastCall = Date.now();
-    const results = await PROVIDERS[providerName()](q, { num, raw });
+    const provider = PROVIDERS[providerName()];
+    if (!provider) throw new AppError(400, `Search provider "${providerName()}" is not available.`, { code: 'SEARCH_NOT_CONFIGURED' });
+    const results = await provider(q, { num, raw });
     return results.filter((r) => r?.url && r?.title).map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.snippet || ''), content: r.content || null }));
   },
 

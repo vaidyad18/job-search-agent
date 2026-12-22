@@ -39,7 +39,7 @@ router.use('/contacts', contactRoutes);
 router.use('/outreach', outreachRoutes);
 router.use('/gmail', gmailRoutes);
 router.use('/followups', followupRoutes);
-router.get('/discovery/sources', (_req, res) => res.json(discoveryService.sources()));
+router.get('/discovery/sources', async (_req, res) => res.json(await discoveryService.sourcesWithConsent()));
 router.use('/companies', companyRoutes);
 router.use('/applications', applicationRoutes);
 router.use('/interviews', interviewRoutes);

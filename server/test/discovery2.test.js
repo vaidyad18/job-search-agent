@@ -148,7 +148,7 @@ describe('email discovery and verification states', () => {
     expect(publicEmailStatus(null, { companyDomain: 'acme.com' })).toBe('none');
   });
 
-  it('Hunter lookup maps verified / public / pattern emails and only verified ones are sendable', async () => {
+  it('Hunter lookup: provider results are at most public (M7.1/D7), pattern guesses inferred, none sendable until you confirm', async () => {
     const hunterFor = { Priya: { email: 'priya@acme.com', score: 96, sources: [{ uri: 'https://acme.com/about' }], verification: { status: 'valid' } }, Ravi: { email: 'ravi@acme.com', sources: [{ uri: 'https://blog.example/x' }], verification: { status: 'accept_all' } }, Sara: { email: 'sara.lee@acme.com', sources: [], verification: { status: 'valid' } } };
     const net = fakeNet({ serp: SERP });
     const inner = net;
@@ -164,13 +164,14 @@ describe('email discovery and verification states', () => {
     const job = await makeJob();
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], email_lookup: true });
     const by = Object.fromEntries(res.body.contacts.linked.map((c) => [c.full_name, c]));
-    expect(by['Priya Rao']).toMatchObject({ email: 'priya@acme.com', email_status: 'verified_public', email_source_url: 'https://acme.com/about' });
+    // Hunter says "public + valid", but a data provider's word (or a deliverability result) never makes an email verified.
+    expect(by['Priya Rao']).toMatchObject({ email: 'priya@acme.com', email_status: 'public_unverified', email_source_url: 'https://acme.com/about' });
     expect(by['Ravi Kumar'].email_status).toBe('public_unverified');
     expect(by['Sara Lee'].email_status).toBe('inferred');
-    // Approve all: only the verified one becomes sendable
+    // Approve all: none becomes sendable on the provider's word alone
     for (const c of Object.values(by)) await api.post(`/api/contacts/${c.id}/review`).send({ review_status: 'approved' });
     const after = Object.fromEntries((await api.get(`/api/contacts?company_id=${job.company_id}`)).body.map((c) => [c.full_name, c.can_email]));
-    expect(after).toEqual({ 'Priya Rao': true, 'Ravi Kumar': false, 'Sara Lee': false });
+    expect(after).toEqual({ 'Priya Rao': false, 'Ravi Kumar': false, 'Sara Lee': false });
     // User confirms the public-but-unverified one → becomes sendable
     const r = await api.patch(`/api/contacts/${by['Ravi Kumar'].id}`).send({ email_status: 'user_confirmed' });
     expect(r.body.can_email).toBe(true);
@@ -221,8 +222,16 @@ describe('AI relevance ranking', () => {
     ai.reset();
     const { body: first } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], ai_rank: false });
     const ids = Object.fromEntries(first.contacts.linked.map((c) => [c.full_name, c.id]));
+    // D6: asking for AI ranking without the separate consent sends nothing to the AI.
+    const callsBefore = ai.calls.length;
+    const { body: noConsent } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], ai_rank: true });
+    expect(noConsent.results.at(-1)).toMatchObject({ source: 'ai_rank', status: 'unavailable' });
+    expect(noConsent.results.at(-1).notes.join(' ')).toMatch(/AI processing of contact data is off/);
+    expect(ai.calls.length).toBe(callsBefore);
+    await api.patch('/api/settings').send({ ai_contact_consent: true });
+
     ai.enqueue({ contacts: [{ id: ids['Ravi Kumar'], relevance: 1, reason: 'SDE II on Acme backend, matches Go' }, { id: ids['Priya Rao'], relevance: 0.2, reason: 'manager' }] });
-    const { body } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'] });
+    const { body } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], ai_rank: true });
     expect(body.results.at(-1)).toMatchObject({ source: 'ai_rank', status: 'ok', found: 2 });
     const ravi = body.contacts.linked.find((c) => c.full_name === 'Ravi Kumar');
     expect(ravi.relevance_reason).toMatch(/AI: SDE II on Acme backend/);
@@ -230,7 +239,7 @@ describe('AI relevance ranking', () => {
 
     ai.enqueue(new Error('boom'));
     ai.enqueue(new Error('boom'));
-    const { body: b2 } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'] });
+    const { body: b2 } = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'], ai_rank: true });
     expect(b2.results.at(-1).status).toBe('error');
     expect(b2.contacts.linked).toHaveLength(3);
   });

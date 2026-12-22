@@ -67,7 +67,6 @@ export default {
         email_status: publicEmailStatus(u.email, { companyDomain: company.domain, sourceUrl: u.html_url }),
         location: u.location || null,
         linkedin_url: linkedin ? (linkedin.startsWith('http') ? linkedin : `https://${linkedin}`) : null,
-        verification_status: 'verified_public',
         confidence: kind === 'member' ? 0.6 : 0.5,
         notes: [kind === 'member' ? `Public member of the ${org} GitHub org.` : `Contributes to github.com/${org}/${kind.split(':')[1]}; profile company: ${u.company}.`, u.bio && `Bio: ${u.bio}`].filter(Boolean).join(' '),
         source: { type: 'github', url: u.html_url, evidence: kind === 'member' ? `Public member of github.com/${org}` : `Contributor to github.com/${org}/${kind.split(':')[1]}; profile company: ${u.company}`, fields: ['full_name', u.email && 'email', linkedin && 'linkedin_url'].filter(Boolean) },

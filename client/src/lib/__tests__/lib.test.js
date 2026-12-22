@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseDbDate, humanize } from '../format.js';
 import { suggestType, optionLabel, APPLICATION_STATUSES, MESSAGE_TYPES } from '../constants.js';
 import { toFormValue, fromFormValue } from '../../components/shared/FormFields.jsx';
+import { aiRankAvailability } from '../homeFlow.js';
 
 describe('format', () => {
   it('parses SQLite UTC timestamps and local dates', () => {
@@ -34,5 +35,15 @@ describe('form value conversion', () => {
     expect(fromFormValue({ type: 'number' }, '')).toBeNull();
     expect(fromFormValue({ type: 'number' }, '2.5')).toBe(2.5);
     expect(fromFormValue({ type: 'text' }, '')).toBeNull();
+  });
+});
+
+describe('AI contact ranking availability (M7.1, D6)', () => {
+  it('is off unless AI is configured and you allowed AI processing of contact data', () => {
+    expect(aiRankAvailability(undefined)).toEqual({ available: false, reason: 'AI not configured' });
+    expect(aiRankAvailability({ ai: { configured: false, contact_consent: true } }).available).toBe(false);
+    expect(aiRankAvailability({ ai: { configured: true, contact_consent: false } })).toEqual({ available: false, reason: 'Off: allow AI processing of contact data in Settings first' });
+    expect(aiRankAvailability({ ai: { configured: true } }).available).toBe(false); // older server: no consent field → off
+    expect(aiRankAvailability({ ai: { configured: true, contact_consent: true } })).toEqual({ available: true, reason: null });
   });
 });

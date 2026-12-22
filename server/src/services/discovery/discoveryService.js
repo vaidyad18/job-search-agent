@@ -6,13 +6,15 @@ import { contactService } from '../contacts/contactService.js';
 import { classifyLevel, isExcludedLevel, levelPriority } from '../contacts/roles.js';
 import { scoreContact } from '../contacts/ranking.js';
 import { DISCOVERY_SOURCES } from './sources/index.js';
-import { search } from '../../integrations/search/index.js';
+import { search, REMOVED_PROVIDER_MESSAGE } from '../../integrations/search/index.js';
+import { env } from '../../config/env.js';
 import { EMAIL_PROVIDERS, configuredEmailProviders, findEmailWithProviders } from '../../integrations/emailProviders/index.js';
 import { generateStructured, getAiProvider } from '../../ai/index.js';
 import { relevanceOutput, RELEVANCE_SYSTEM, buildRelevancePrompt } from '../../ai/prompts/contactRelevance.js';
 import { notFound } from '../../utils/errors.js';
 import { resolveCompanyDomain } from '../companies/domainResolver.js';
 import { logger } from '../../config/logger.js';
+import { aiContactConsent, AI_CONTACT_CONSENT_MESSAGE } from './people.js';
 
 const MAX_EMAIL_LOOKUPS = 5;
 const MAX_AI_RANK = 20;
@@ -20,16 +22,21 @@ const MAX_AI_RANK = 20;
 export const discoveryService = {
   sources: () => ({
     sources: Object.values(DISCOVERY_SOURCES).map(({ type, label, needsSearch }) => ({ type, label, available: !needsSearch || search.configured() })),
-    search: { provider: search.provider(), configured: search.configured() },
+    search: { provider: search.provider(), configured: search.configured(), ...(env.SEARCH_PROVIDER_REMOVED ? { notice: REMOVED_PROVIDER_MESSAGE } : {}) },
     email_lookup: { configured: configuredEmailProviders().length > 0, providers: EMAIL_PROVIDERS.map((p) => ({ name: p.name, label: p.label, configured: p.configured() })) },
     ai: { configured: getAiProvider().configured },
   }),
+
+  /** Sources plus whether you've allowed AI processing of contact data (D6). */
+  async sourcesWithConsent() {
+    return { ...this.sources(), ai: { configured: getAiProvider().configured, contact_consent: await aiContactConsent() } };
+  },
 
   /**
    * Run selected sources for a job, merge candidates into contacts (dedupe, never downgrade), link and rank them.
    * Sources fail independently; partial results are kept. Re-running merges without duplicates.
    */
-  async discoverForJob(jobId, { sources: sourceTypes, include_excluded = false, email_lookup = false, ai_rank = true }) {
+  async discoverForJob(jobId, { sources: sourceTypes, include_excluded = false, email_lookup = false, ai_rank = false }) {
     const job = await jobRepository.findById(jobId);
     if (!job) throw notFound('Job');
     const options = { include_excluded };
@@ -52,6 +59,7 @@ export const discoveryService = {
         const { candidates, notes, partial, emailNotes } = await src.discover({ job, company, options });
         let created = 0;
         let excluded = 0;
+        let suppressed = 0;
         await getDb().transaction(async (trx) => {
           for (const c of candidates) {
             if (!c.full_name?.trim()) continue;
@@ -60,6 +68,10 @@ export const discoveryService = {
               continue;
             }
             const r = await contactService.upsertDiscovered(company.id, c, trx);
+            if (r.suppressed) {
+              suppressed++;
+              continue;
+            }
             touched.add(r.id);
             if (r.created) created++;
           }
@@ -68,8 +80,9 @@ export const discoveryService = {
           await contactRepository.update(Number(cid), { email_search_note: note, email_searched_at: getDb().fn.now() });
           touched.add(Number(cid));
         }
+        if (suppressed) notes.push(`${suppressed} person(s) you deleted with "Delete and forget" were skipped`);
         if (excluded) notes.push(`${excluded} executive/HR/sales contact(s) excluded (enable "Include executives & non-engineering" to keep them)`);
-        results.push({ source: type, label: src.label, status: partial ? 'partial' : 'ok', found: candidates.length - excluded, created, notes });
+        results.push({ source: type, label: src.label, status: partial ? 'partial' : 'ok', found: candidates.length - excluded - suppressed, created, notes });
       } catch (err) {
         logger.warn({ source: type, code: err.code }, 'discovery source failed');
         results.push({ source: type, label: src.label, status: 'error', found: 0, created: 0, notes: [err.message] });
@@ -86,7 +99,11 @@ export const discoveryService = {
         await contactRepository.update(id, { email_search_note: searched ? 'No public email found on the sources searched.' : 'Email search not run — enable "Public professional emails" in discovery.' });
       }
     }
-    if (ai_rank && getAiProvider().configured && touched.size) results.push(await this.aiRank(job));
+    // D6: off by default, and contact details reach an AI only with your separate consent.
+    if (ai_rank && getAiProvider().configured && touched.size) {
+      if (await aiContactConsent()) results.push(await this.aiRank(job));
+      else results.push({ source: 'ai_rank', label: 'AI relevance ranking', status: 'unavailable', found: 0, created: 0, notes: [`${AI_CONTACT_CONSENT_MESSAGE}. Rule-based ranking kept.`] });
+    }
     return { results, domain: { domain: dom.domain, source: dom.source, note: dom.note || null }, contacts: await contactService.forJob(jobId) };
   },
 
@@ -112,7 +129,7 @@ export const discoveryService = {
         continue;
       }
       await getDb().transaction((trx) =>
-        contactService.upsertDiscovered(company.id, { full_name: c.full_name, email: r.email, email_status: r.email_status, email_source_url: r.source_url, verification_status: c.verification_status, source: { type: 'search_api', url: r.source_url, evidence: `${r.provider} email finder (score ${r.score ?? 'n/a'}, status ${r.email_status})`, fields: ['email'] } }, trx)
+        contactService.upsertDiscovered(company.id, { full_name: c.full_name, email: r.email, email_status: r.email_status, email_source_url: r.source_url, source: { type: 'search_api', origin: 'data_provider', url: r.source_url, evidence: `${r.provider} email finder (score ${r.score ?? 'n/a'}, status ${r.email_status})`, fields: ['email'] } }, trx)
       );
       result.found++;
     }

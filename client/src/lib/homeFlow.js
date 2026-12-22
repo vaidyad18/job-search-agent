@@ -74,6 +74,16 @@ export function defaultDiscoverySources(meta) {
 }
 
 /** Sources that exist but can't run (e.g. no search provider configured) — shown so the user knows why. */
+/**
+ * AI relevance ranking of contacts (M7.1, D6): off unless AI is configured AND you allowed AI processing of contact
+ * data in Settings. Returns { available, reason }.
+ */
+export function aiRankAvailability(meta) {
+  if (!meta?.ai?.configured) return { available: false, reason: 'AI not configured' };
+  if (!meta.ai.contact_consent) return { available: false, reason: 'Off: allow AI processing of contact data in Settings first' };
+  return { available: true, reason: null };
+}
+
 export const unavailableSources = (meta) => (meta?.sources || []).filter((s) => !s.available && s.type !== 'web_search');
 
 /**

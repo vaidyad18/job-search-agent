@@ -14,6 +14,10 @@ for (const p of [path.join(REPO_ROOT, '.env'), path.join(SERVER_ROOT, '.env')]) 
   if (fs.existsSync(p)) process.loadEnvFile(p);
 }
 
+export const SEARCH_PROVIDERS = ['none', 'tavily', 'serper', 'brave'];
+/** A blank value, or the removed google_cse provider, means "no search provider". */
+export const searchProviderFrom = (value) => (value === 'google_cse' || value === '' ? 'none' : value);
+
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
 // An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
 const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING', 'APP_PASSWORD_HASH', 'SESSION_SECRET', 'SESSION_TTL_HOURS', 'TASK_RUNNER', 'TASK_POLL_INTERVAL_MS'];
@@ -50,12 +54,12 @@ const schema = z.object({
   GEMINI_API_KEY: optional,
   GEMINI_MODEL: z.string().default('gemini-flash-latest'),
   GITHUB_TOKEN: optional,
-  SEARCH_PROVIDER: z.enum(['none', 'tavily', 'serper', 'brave', 'google_cse']).default('none'),
+  // Google Custom Search was removed in M7.1 (closed to new customers; web search ends 1 Jan 2027). An old
+  // SEARCH_PROVIDER=google_cse is read as "none" (see SEARCH_PROVIDER_REMOVED) so the server still starts.
+  SEARCH_PROVIDER: z.string().trim().default('none').transform(searchProviderFrom).pipe(z.enum(SEARCH_PROVIDERS)),
   TAVILY_API_KEY: optional,
   SERPER_API_KEY: optional,
   BRAVE_SEARCH_API_KEY: optional,
-  GOOGLE_CSE_API_KEY: optional,
-  GOOGLE_CSE_ID: optional,
   SEARCH_MAX_QUERIES: z.coerce.number().int().min(1).max(40).default(12),
   EMAIL_SEARCH_MAX_QUERIES: z.coerce.number().int().min(0).max(60).default(16),
   EMAIL_SEARCH_MAX_CONTACTS: z.coerce.number().int().min(0).max(40).default(12),
@@ -139,6 +143,8 @@ export const env = Object.freeze({
   ACCESS,
   PROXY_SECRET,
   EMAIL_SENDING_ENABLED: emailSendingEnabledFrom(parsed.data.EMAIL_SENDING),
+  /** Set when .env still names a removed search provider (google_cse): search is then off and a warning is logged. */
+  SEARCH_PROVIDER_REMOVED: process.env.SEARCH_PROVIDER?.trim() === 'google_cse' ? 'google_cse' : null,
   DATABASE_PATH:
     parsed.data.DATABASE_FILE === ':memory:'
       ? ':memory:'
@@ -159,7 +165,7 @@ export function integrationStatus() {
       fallback: env.AI_FALLBACK,
     },
     github: { tokenConfigured: !!env.GITHUB_TOKEN },
-    search: { provider: env.SEARCH_PROVIDER, configured: searchConfigured() },
+    search: { provider: env.SEARCH_PROVIDER, configured: searchConfigured(), removed_provider: env.SEARCH_PROVIDER_REMOVED },
     hunter: { configured: !!env.HUNTER_API_KEY },
     tomba: { configured: !!(env.TOMBA_API_KEY && env.TOMBA_API_SECRET) },
     google: { configured: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) },
@@ -169,6 +175,6 @@ export function integrationStatus() {
 
 export function searchConfigured() {
   return (
-    { tavily: !!env.TAVILY_API_KEY, serper: !!env.SERPER_API_KEY, brave: !!env.BRAVE_SEARCH_API_KEY, google_cse: !!(env.GOOGLE_CSE_API_KEY && env.GOOGLE_CSE_ID) }[env.SEARCH_PROVIDER] || false
+    { tavily: !!env.TAVILY_API_KEY, serper: !!env.SERPER_API_KEY, brave: !!env.BRAVE_SEARCH_API_KEY }[env.SEARCH_PROVIDER] || false
   );
 }

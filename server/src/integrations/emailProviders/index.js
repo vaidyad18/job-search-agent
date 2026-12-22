@@ -4,6 +4,8 @@ import { tomba } from './tomba.js';
 /**
  * Optional email-finder providers, tried in order. None is required.
  * Provider: { name, label, configured(), findEmail({ domain, fullName }) → { email, email_status, source_url, score } | null }.
+ * email_status is the provider's own claim. Since M7.1 it can only lower the stored status: a data provider's result
+ * is at most "public_unverified" (services/contacts/trust.js), so it never becomes sendable without your confirmation.
  */
 export const EMAIL_PROVIDERS = [hunter, tomba];
 export const configuredEmailProviders = () => EMAIL_PROVIDERS.filter((p) => p.configured());

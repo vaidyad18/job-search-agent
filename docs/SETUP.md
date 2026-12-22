@@ -30,7 +30,7 @@ Copy-Item .env.example .env
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-flash-latest` (Google's alias for the current Flash model). Check free-tier limits for your project at https://aistudio.google.com/rate-limit. |
 | `GITHUB_TOKEN` | Optional | A fine-grained token with **no permissions** is enough. It raises the GitHub API limit from 60 to 5,000 requests/hour. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Gmail sending | See [GMAIL_SETUP.md](GMAIL_SETUP.md) |
-| `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`) or `google_cse` (`GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID`). Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
+| `SEARCH_PROVIDER` + its key | For LinkedIn / web discovery | `tavily` (`TAVILY_API_KEY`), `serper` (`SERPER_API_KEY`), `brave` (`BRAVE_SEARCH_API_KEY`). Google Custom Search was removed in M7.1 (Google is ending its web search on 1 January 2027); an old `SEARCH_PROVIDER=google_cse` turns search off with a warning. Without one, discovery still uses the job posting, team pages, the engineering blog and GitHub. See "Search providers" below. |
 | `SEARCH_MAX_QUERIES` | Optional | People-search queries per discovery run (default 12) |
 | `EMAIL_SEARCH_MAX_QUERIES` / `EMAIL_SEARCH_MAX_CONTACTS` | Optional | Public email search per run (defaults 10 queries / 8 contacts) |
 | `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional | Email-finder providers, tried in that order when you tick "Email-finder providers". Neither is required. |

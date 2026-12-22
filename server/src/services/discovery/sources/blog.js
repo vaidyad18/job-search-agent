@@ -92,7 +92,6 @@ export default {
           candidates.push({
             full_name: a.full_name,
             designation: a.designation || null,
-            verification_status: 'verified_public',
             confidence: 0.7,
             notes: `Wrote "${cheerio.load(page.body)('title').text().trim().slice(0, 120)}" on the ${company.name} blog.`,
             source: { type: 'blog', url: page.url, evidence: `Author of ${page.url}`, fields: ['full_name', a.designation && 'designation'].filter(Boolean) },

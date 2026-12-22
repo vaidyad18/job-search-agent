@@ -576,6 +576,84 @@ No critical or high-severity findings. These were reviewed by reading the code a
 - Before relying on Ollama: Ollama was **not** live-tested. Check it with Settings → AI health.
 - Discovery against real boards needs normal internet access from the machine running the server. It was validated here on recorded live data, not over this container's network.
 
+## 6b. M7 People Discovery & Contact Intelligence
+
+> Numbering: the roadmap in section 6 predates M4–M6 as built. As delivered, M7 is "People Discovery & Contact Intelligence" (approved 2026-12-22), in sub-milestones M7.1–M7.7. The roadmap's original M7 ("Outreach upgrades") moves later.
+
+### M7 decision log (approved)
+
+| # | Decision |
+|---|---|
+| D1 | HR generalists and executives excluded by default; recruiters included. |
+| D2 | Tavily is the default search provider, with a hard monthly cap of 900 credits and no paid fallback (M7.3). |
+| D3 | SearXNG stays optional; not a dependency of M7. |
+| D4 | Google Custom Search removed entirely in M7.1 (no compatibility implementation). |
+| D5 | Hunter and Tomba disabled by default; separate explicit consent per provider; used only through deliberate per-contact actions, never during discovery (M7.3). |
+| D6 | AI contact ranking off by default; deterministic scoring preferred; no personal contact information is sent to an AI provider without separate explicit consent. |
+| D7 | A deliverability check never promotes an email to Verified or makes it sendable; your confirmation is still required. |
+| D8 | At most 25 discovery-linked contacts per job in total (not per run) (M7.2). |
+| D9 | Rejected status is preserved so rejected people don't keep reappearing; rejected contacts can be deleted. |
+| D10 | The job's location and team location are the default search context; remote and international jobs stay flexible (M7.4). |
+| — | Weak identity is below 40. Weak-identity and possibly-former people are excluded from bulk approve and bulk shortlist; individual actions need an explicit acknowledgement, which is audit-logged (M7.5/M7.6). |
+| — | Six separate additive migrations (014 in M7.1; the rest in later sub-milestones). |
+| — | Safeguards: user-confirmed observations are never silently overwritten by automation; repeats from the same source are not independent evidence; backfilled observations are shown as historical; "Delete and forget" keeps only hashed suppression keys; Gmail sending safeguards and the sendable-email statuses are unchanged. |
+
+### M7.1 Evidence model and trust correction (implemented 2026-12-22)
+
+**Migration `20261222000014_contact_evidence` (additive only).**
+- `contact_sources.origin`: `company_controlled`, `self_published`, `third_party`, `search_snippet`, `data_provider`, `user`, `inferred` or `legacy`.
+- `contact_observations`: one row per value of one field (`full_name`, `designation`, `department`, `company`, `location`, `email`, `linkedin_url`, `github_username`) seen in one source, with origin, trust (`user_confirmed`, `verified`, `public`, `inferred`), an exact `email_status` for emails, state (`active`, `superseded`, `user_rejected`), `backfilled`, first/last observed dates and a repeat count. Unique per contact, field, value and source.
+- `contact_suppressions`: HMAC-SHA256 hashes of identity keys (LinkedIn, email, GitHub, name) per company. No readable values.
+- `contacts`: `identity_confidence`, `identity_reasons`, `employment_status` (default `unknown`), `employment_confidence`, `employment_checked_at`, `email_deliverability` (default `unknown`), `email_deliverability_checked_at`, `email_deliverability_provider`. Empty until M7.3/M7.5.
+- `job_contacts.relevance_components`. Empty until M7.5.
+
+**Backfill.** Each existing contact gets one observation per non-empty field, marked `backfilled` and shown as historical evidence. It is attached to the earliest source listing that field. Its trust is capped at Public, because a pre-M7 merge could have kept a value from any source, except:
+- values from a manual source are User-confirmed;
+- the email copies its stored `email_status` exactly;
+- the app's own "hiring inbox" labels are Inferred.
+
+No existing column value in `contacts`, `contact_sources` or `job_contacts` is rewritten. A test seeds every email status × review status on the pre-M7 schema and proves that values and email sendability are identical after the migration and after re-resolving every contact. The migration is reversible.
+
+**Trust rules** (`services/contacts/trust.js`):
+- Verified needs a company-controlled origin: the job posting, or a page whose host is on the company's domain. A redirect off-domain loses the claim. An email also has to be on the company's domain.
+- Search snippets, third-party pages, self-published profiles (GitHub) and data providers (Hunter/Tomba) are at most Public.
+- App-made labels and pattern guesses are Inferred.
+- A source's own claim can only lower an email's status.
+
+**Resolution** (`services/contacts/evidence.js`). The `contacts` columns are a cache of resolved values, so campaigns, outreach and Gmail read them unchanged. For each field:
+1. Your rejected values are never shown again from automation.
+2. Your latest own value wins.
+3. A backfilled value stays as shown; disagreeing newer evidence becomes a visible conflict.
+4. Otherwise: higher trust, then more independent sources, then the most recent. Independent means a distinct source type and website host; repeats and other pages of the same site count once.
+
+Identity keys (email, LinkedIn, GitHub) are stricter, as before M7: automation only fills an empty key or raises the status of the same address. A different address is kept as a conflicting alternative.
+
+**Discovery sources.** No source sets `verification_status: 'verified_public'` any more; trust is derived centrally. The legacy column is kept but is now written from the name's trust for new contacts: verified → `verified_public`, public → `none`, inferred → `inferred`.
+
+**Behaviour changes:**
+- an email seen only in a search snippet (even with a company URL) is Public;
+- Hunter/Tomba "public + valid" results are Public (`public_unverified`), not sendable until you confirm;
+- email search attributes an address from full page text before snippets;
+- a GitHub profile email stays Public, as before.
+
+**D6.** `ai_rank` defaults to false. A new setting, `ai_contact_consent` (off by default; changes are written to `audit_log`), gates both AI ranking and AI name extraction from page text, for local and cloud providers alike. Without it, names come only from structured page data (JSON-LD, article metadata, GitHub, search titles) and the job's extracted hiring contacts.
+
+**D4.** The Google CSE provider, its keys and its documentation were removed. An old `SEARCH_PROVIDER=google_cse` is read as `none` with a startup warning, so the server still starts.
+
+**D9 / "Delete and forget".**
+- `DELETE /api/contacts/:id?forget=true` deletes the contact, its sources, observations and job links (as plain delete always did) and stores only keyed hashes of every identity key recorded for the person.
+- Discovery skips suppressed people and says so in the run notes.
+- **Lifting a suppression needs an explicit manual action.** The only way is adding the person yourself (`POST /api/contacts`). Background discovery, automatic merging and email lookups only check suppressions and never lift one.
+- Every lift is written to `audit_log` (`action: suppression_lifted`, the new contact's id, the reason and the number of keys lifted). It holds no names, emails or hashes.
+- Plain `DELETE` is unchanged.
+- The HMAC key is random, generated locally and stored in `user_settings`. It is never returned by the settings API.
+
+**API:** `GET /api/contacts/:id` gains `fields`: per field, the shown value, trust, user-confirmed and historical flags, conflict, evidence sources (origin, URL, snippet, first and last observed, repeat count) and alternatives. `GET /api/discovery/sources` gains `ai.contact_consent`.
+
+**Unchanged:** the `SENDABLE_EMAIL_STATUSES` set, `emailEligibility`, review approval, Gmail OAuth scopes, `EMAIL_SENDING` (disabled by default) and every outreach safeguard.
+
+**Left for later sub-milestones:** background runs and the 25-contact total cap (M7.2), Tavily budget and per-provider consent for Hunter/Tomba (M7.3; `email_lookup` is still an explicit, off-by-default option of a discovery run until then), targeting (M7.4), identity, employment and relevance scoring (M7.5), and the field-level UI, hiding rejected people in job lists, and a Delete-and-forget button (M7.6).
+
 ---
 
 ## 7. Risks, assumptions and open questions
