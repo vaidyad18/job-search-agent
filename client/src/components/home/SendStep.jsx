@@ -8,6 +8,7 @@ import { campaignsApi } from '../../api/campaigns.js';
 import { gmailApi } from '../../api/gmail.js';
 import { panelUrl } from '../layout/navigation.js';
 import { remainingToday, sendBlocker, sendableDrafts, unsentDrafts } from '../../lib/outreachFlow.js';
+import NeedsCheck from '../contacts/NeedsCheck.jsx';
 import { cn } from '../../lib/cn.js';
 
 const RESULT = {
@@ -140,6 +141,7 @@ export default function SendStep({ jobId, onBack, onPeople, onDone }) {
                     </span>
                     {R && <span className={cn('text-xs', res.status === 'error' ? 'text-red-600' : res.status === 'sent' ? 'text-emerald-600' : 'text-zinc-500')}>{R.label}</span>}
                   </p>
+                  <NeedsCheck check={d.needsCheck} className="mt-1" />
                   <p className="mt-0.5 truncate text-sm text-zinc-700 dark:text-zinc-300">{d.outreach.subject}</p>
                   <p className="mt-0.5 line-clamp-2 text-xs text-zinc-500">{d.outreach.body}</p>
                   {res?.error && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{res.error}</p>}
@@ -189,7 +191,9 @@ export default function SendStep({ jobId, onBack, onPeople, onDone }) {
         <ul className="max-h-64 space-y-1.5 overflow-y-auto text-sm">
           {chosen.map((d) => (
             <li key={d.outreach.id} className="flex justify-between gap-3">
-              <span className="font-medium">{d.name}</span>
+              <span className="flex items-center gap-1.5 font-medium">
+                {d.name} <NeedsCheck check={d.needsCheck} compact />
+              </span>
               <span className="truncate text-zinc-500">{d.to}</span>
             </li>
           ))}

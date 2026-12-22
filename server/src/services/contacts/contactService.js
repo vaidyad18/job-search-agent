@@ -166,12 +166,13 @@ export const contactService = {
     return this.get(id);
   },
 
-  async update(id, rawPatch) {
+  /**
+   * `refuseRejected` (bulk approval): never approve someone who is rejected at the moment of writing.
+   */
+  async update(id, rawPatch, { refuseRejected = false } = {}) {
     const { acknowledge = false, ...patch } = rawPatch;
     const current = await contactRepository.findById(id);
     if (!current) throw notFound('Contact');
-    // M7.5: approving a gated person (weak identity, possibly former, former) needs your explicit acknowledgement.
-    const gate = patch.review_status === 'approved' && current.review_status !== 'approved' ? await approvalGate.check(id, { action: 'approve', acknowledge }) : null;
     const data = normalizeFields(patch);
     if (data.full_name === undefined) delete data.normalized_name;
     // An email typed/changed by the user is user-confirmed unless they set a status in the same request.
@@ -188,6 +189,15 @@ export const contactService = {
     const strong = await contactRepository.findStrongMatch(current.company_id, { linkedin_url_normalized: data.linkedin_url_normalized, email: data.email, github_username: data.github_username });
     if (strong && strong.id !== id) throw conflict(`Another contact ("${strong.full_name}") already has this LinkedIn/email`, { code: 'DUPLICATE_CONTACT', details: { contact_id: strong.id } });
     await getDb().transaction(async (trx) => {
+      // M7.5 gating, checked inside the write transaction (M7.7): evidence that arrives between a check and the write
+      // can't let a newly gated person be approved without your acknowledgement. Approving a gated person (weak
+      // identity, possibly former, former) needs acknowledge: true.
+      let gate = null;
+      if (patch.review_status === 'approved') {
+        const now = await trx('contacts').where({ id }).first('review_status');
+        if (refuseRejected && now?.review_status === 'rejected') throw conflict('You rejected this person; restore them first', { code: 'CONTACT_REJECTED' });
+        if (now && now.review_status !== 'approved') gate = await approvalGate.check(id, { action: 'approve', acknowledge }, trx);
+      }
       await contactRepository.update(id, data, trx);
       // What you changed becomes your own observation, which automated discovery never overwrites.
       for (const field of OBSERVED_INPUT_FIELDS) {

@@ -52,7 +52,7 @@ export const selectableIds = (people, stateOf) => people.filter((p) => stateOf(p
 export function unsentDrafts(view) {
   return (view?.contacts || [])
     .filter((r) => r.email && ['draft', 'approved'].includes(r.email.status))
-    .map((r) => ({ ccId: r.id, contactId: r.contact_id, name: r.full_name, designation: r.designation, to: r.email_address, canEmail: !!r.can_email, blockReason: r.email_block_reason, outreach: r.email }));
+    .map((r) => ({ ccId: r.id, contactId: r.contact_id, name: r.full_name, designation: r.designation, to: r.email_address, canEmail: !!r.can_email, blockReason: r.email_block_reason, needsCheck: r.needs_check || null, outreach: r.email }));
 }
 
 /** Approved, sendable drafts: the only ones the Send step offers. */

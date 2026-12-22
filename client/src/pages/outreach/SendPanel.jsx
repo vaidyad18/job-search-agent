@@ -8,6 +8,7 @@ import { gmailApi } from '../../api/gmail.js';
 import { outreachApi } from '../../api/outreach.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { parseDbDate } from '../../lib/format.js';
+import NeedsCheck from '../../components/contacts/NeedsCheck.jsx';
 import LinkedInPanel from './LinkedInPanel.jsx';
 
 const when = (v) => parseDbDate(v)?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -86,6 +87,7 @@ function EmailSend({ o, dirty, onChange }) {
 
   return (
     <div className="space-y-3">
+      {o.status !== 'sent' && <NeedsCheck check={o.contact_needs_check} />}
       {o.status !== 'sent' && (
         <>
           {realBlockers.length > 0 ? (

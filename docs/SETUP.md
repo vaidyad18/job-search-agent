@@ -68,14 +68,13 @@ Then open http://localhost:4000. Set `CLIENT_ORIGIN=http://localhost:4000` so th
 ## 6. Search providers (contact discovery)
 The app finds LinkedIn profiles by reading **search-engine results**, with queries like `site:linkedin.com/in "Engineering Manager" "Acme"`. It never opens linkedin.com, never logs in and automates nothing on LinkedIn.
 
-Pick one provider. Free tiers change often, so check each pricing page before signing up.
+Pick one provider. Free tiers change often, so check each pricing page before signing up. (Google Programmable Search was removed in M7.1; see section 3.)
 
 | Provider | Free option (check current terms) | Notes |
 |---|---|---|
 | **Tavily** (tavily.com) | Monthly free credits | Recommended free-first option |
 | **Serper** (serper.dev) | Free credits on sign-up | Google results |
 | **Brave Search API** | Monthly credit; a card may be required | The old free plan has ended |
-| **Google Programmable Search** | Free daily quota | Closed to new customers; only usable if you already have it |
 
 Queries are built from the job's **people targeting** (M7.4): the team, department, roles and locations found in the job description, which you can edit through `GET`/`PUT /api/jobs/:id/people/targeting`. The most specific queries run first, and the original role queries fill the rest of the allowance. Each run makes at most `SEARCH_MAX_QUERIES` people queries plus `EMAIL_SEARCH_MAX_QUERIES` email queries. A query that fails or is rate-limited is reported, and the other sources still run.
 
@@ -129,6 +128,50 @@ npm test
 ```
 - Server tests use an in-memory database and fake Google, GitHub, AI, search (Tavily/Serper) and email-finder (Hunter/Tomba) providers. No test calls a real provider.
 - They make no network calls and send no email.
+
+## 9. People discovery and review (M7)
+
+### Configuration at a glance
+| Setting | Where | Default | What it controls |
+|---|---|---|---|
+| `EMAIL_SENDING` | `.env` | unset, which means **disabled** | Only the exact value `enabled` lets the app send through Gmail. Anything else (unset, blank, `disabled`, `true`) refuses every send with `503 EMAIL_SENDING_DISABLED` before Gmail is called. Drafting and approving still work. |
+| `SEARCH_PROVIDER` + key | `.env` | none | `tavily` is the recommended default. See section 6. |
+| Tavily monthly budget | Settings → Paid providers | 900 credits | Checked before every query. When it is used up, search stops with a note. There is no paid fallback. |
+| SearXNG | n/a | not available | Decision D3 kept SearXNG optional and out of M7. There is no SearXNG provider yet. Without a search provider, discovery uses the job posting, company pages, the engineering blog and GitHub. |
+| Hunter / Tomba | `.env` key **and** Settings → Paid providers | off | Each needs its own consent and runs only when you click **Find email** or **Check deliverability** on one contact. Background discovery never calls them. Budgets: Hunter 50, Tomba 25 a month. |
+| AI ranking of people | Settings (`ai_contact_consent`) and the run option `ai_rank` | off | Needs both. Background runs never call AI. |
+| `AI_PROVIDER` / `AI_FALLBACK` | `.env` | `ollama` on `127.0.0.1:11434` / `none` | Nothing goes to a cloud model unless you choose one and give consent in Settings. |
+| People targeting | A job's Discover page (`GET`/`PUT /api/jobs/:id/people/targeting`) | from the job description | Team, department, roles and locations used to build search queries. The job location and team location are the default context (D10). HR generalists and executives are excluded by default; recruiters are included (D1). |
+
+### Discovery runs
+- **Find people** on a job's Discover page queues a background run (`POST /api/jobs/:id/people/runs`) and shows its progress. Only one run per job can be active at a time.
+  - You can cancel a run. A run whose worker stopped is retried after its lease expires.
+  - A source that fails is reported, and the other sources still run.
+- A job keeps at most **25** discovered people (D8). People you add yourself don't count towards this.
+- People you **rejected** stay rejected (D9) and are never re-linked.
+- People removed with **Delete and forget** are never re-created.
+
+### Reviewing people
+Each person shows four separate measures:
+- **Identity**: is this the right person? Below 40 is *weak*.
+- **Employment**: current, possibly former, or former.
+- **Email trust**: user confirmed, verified, public or inferred. A deliverability check never makes an email Verified or sendable (D7).
+- **Relevance**: how useful the person is for this job.
+
+Approving or shortlisting someone with weak identity, or who may have left or has left, needs an explicit "I've checked this myself" acknowledgement, which is written to the audit log. Bulk actions skip these people and say why. Since M7.7 this check runs in the same database transaction as the write, so evidence that arrives a moment earlier is always taken into account.
+
+**"Needs a check" after approval (M7.7).** Someone may have been approved before their identity or employment changed, for example when you later mark them as having left. The campaign page, the outreach composer and send panel, and Home's Write emails / Send steps then show a **Needs a check** warning with the reasons. It is only a warning:
+- The approval is not revoked.
+- Drafting and sending are not blocked.
+- The usual checks still apply: an approved contact, an approved draft, a sendable email, the recipient confirmation, `EMAIL_SENDING=enabled` and a connected Gmail.
+
+### Tests for M7
+```bash
+npm test --workspace server -- m7
+```
+- This runs the M7 suites: evidence, people runs, providers, targeting, scoring, final validation and migrations.
+- They use an in-memory database, synthetic people and fake search, AI, Hunter, Tomba and Gmail providers.
+- No test calls a real provider or sends an email.
 
 ## Troubleshooting
 
