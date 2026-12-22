@@ -5,6 +5,8 @@ import { contactRepository } from '../../repositories/contactRepository.js';
 import { profileService } from '../profile/profileService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { contactService } from '../contacts/contactService.js';
+import { scoringService } from '../contacts/scoring/scoringService.js';
+import { needsCheck } from '../contacts/scoring/gating.js';
 import { generateStructured, getAiProvider, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, OUTREACH_PROMPT_VERSION, MESSAGE_SPECS, buildFacts, buildOutreachPrompt, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims, lintMessage } from './guardrail.js';
@@ -68,6 +70,7 @@ export const outreachService = {
   async get(id) {
     const o = await outreachRepository.findById(id);
     if (!o) throw notFound('Outreach');
+    await scoringService.ensureContacts([o.contact_id]); // so the needs-check warning reflects current evidence
     const [versions, events, others, contact, emails, followups] = await Promise.all([
       outreachRepository.versions(id),
       outreachRepository.events(id),
@@ -89,6 +92,8 @@ export const outreachService = {
       followups,
       other_outreach_to_contact: others,
       contact_eligibility: contactService.emailEligibility(contact),
+      // M7.7: warning only. Never changes eligibility, approval or the send checks.
+      contact_needs_check: needsCheck(contact),
     };
   },
 

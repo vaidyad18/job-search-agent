@@ -951,6 +951,85 @@ M7.6 is the interface for the M7.5 measures. It adds no endpoints and no scoring
 - The all-contacts list shows stored scores and no per-job measures.
 
 
+
+### M7.7 Final validation, reliability and documentation (2026-12-22)
+
+M7.7 checks M7.1–M7.6 together. It fixes one race, adds a warning for stale approvals, and documents the configuration. It changes no scoring algorithm, Gmail scope, consent requirement, email default or deployment.
+
+**Architecture (as built):**
+- **Evidence (M7.1).** Each person's fields come from `contact_observations`, each with its source and a trust label: `user_confirmed` > `verified` > `public` > `inferred`. What you type is your own observation, and discovery never overwrites it. "Delete and forget" stores keyed HMACs in `contact_suppressions` so that person is never re-created.
+- **Discovery lifecycle (M7.2).** `POST /api/jobs/:id/people/runs` queues a `discover_people` task; the request itself runs nothing. The task runner claims it with a lease and records per-source progress.
+  - Cancellation takes effect after the current source.
+  - An expired lease is retried without duplicating people or charges.
+  - A source failure is reported without failing the run.
+  - The partial unique index `people_search_runs_one_active_per_job` allows one active run per job.
+  - At most 25 discovery links per job (D8).
+- **Budgets and consent (M7.3).** `provider_usage` and `provider_reservations` reserve credits before a call and settle them afterwards, so concurrent runs can't overspend.
+  - Tavily is capped at 900 a month, with no paid fallback.
+  - Hunter and Tomba need a key, their own consent and budget, and a per-contact confirmation. Background tasks can't reach them (checked against the import graph).
+- **Targeting (M7.4).** `job_people_targets` holds your edits apart from the suggestions. A run records its targeting snapshot.
+- **Scoring and gating (M7.5).** Four separate measures: identity, employment, email trust and relevance. Ranking is by identity, then employment, then relevance.
+  - Weak identity (< 40), `possibly_former` and `former` are *gated*: approving or shortlisting them needs `acknowledge: true` and writes `gated_*_acknowledged` to the audit log.
+  - Bulk actions skip gated and rejected people with a reason.
+- **Review UI (M7.6).** The Discover page, the contact page and Home show the measures, the acknowledgement dialog and the duplicate comparison. The server is the only judge.
+
+**Reliability fixes in M7.7:**
+1. **Approval race (fixed).** The gate check used to run before, and outside, the write transaction: in `contactService.update` (approve), `reviewService.setSelection` and `bulkSelection` (shortlist). Evidence written in between, such as "left the company" or a rejection, could let a newly gated person be approved or shortlisted without acknowledgement.
+   - Now the status read, the rejected check, `approvalGate.check(…, trx)`, the write and the audit row all happen in one transaction. The knex pool has one connection, so transactions are serialized.
+   - `bulkReview` turns a per-person `ACKNOWLEDGEMENT_REQUIRED` or `CONTACT_REJECTED` into a skipped entry, so the rest of the batch continues.
+   - Bulk approve passes `refuseRejected`, so a person rejected a moment earlier is never restored.
+2. **Idempotent shortlist (fixed).** Repeating the same selection is a no-op: no second gate check and no second audit row. The rejected check still comes first.
+3. **Stale approvals (warning only, as the owner decided).**
+   - The campaign view (`contacts[].needs_check`, `available[].needs_check`) and `GET /api/outreach/:id` (`contact_needs_check`) return the current gating reasons, from `gating.needsCheck`.
+   - The UI shows **Needs a check** (`components/contacts/NeedsCheck.jsx`) on the campaign page, the outreach composer and send panel, and Home's draft cards and Send step, including the send confirmation.
+   - Approvals are never revoked, and drafting and sending are never blocked by it. Eligibility, approval, the recipient confirmation and `EMAIL_SENDING` are unchanged.
+
+**Migration validation (in-memory, synthetic data; `test/m7Migrations.test.js`):**
+- All 18 migrations apply, with `foreign_keys = 1`, an empty `foreign_key_check` and `integrity_check = ok`.
+- The five M7 migrations roll back and forward twice with pre-M7 contacts, sources, links and review decisions present. That data is identical after each cycle.
+- Re-running the backfills (M7.1 observations, M7.2 `link_source`) gives the same rows, with no duplicate observations.
+- M7 data written after migrating is removed cleanly on rollback.
+- The invariant indexes are present: the one-active-run index, the unique observation, suppression and usage indexes, and `tasks_active_dedupe_key`.
+- No historical migration was changed. No migration was run against a file or production database.
+
+**Security audit (no new findings above low):**
+- **Sign-in and CSRF.** Every M7 read needs sign-in. Every M7 write needs sign-in, the `X-Requested-With` header and the session CSRF token (`m7Final` sweep). Rate limits on runs, provider actions, targeting and bulk actions are unchanged and tested in their own suites.
+- **Sending.** `EMAIL_SENDING` is off unless it is exactly `enabled`.
+- **Gmail scopes.** Exactly `openid email gmail.send`.
+- **AI.** `AI_FALLBACK=none`, and Ollama is on `127.0.0.1`. There is no cloud AI without consent, and no AI in background tasks.
+- **Paid providers.** Hunter and Tomba are refused (403) without consent, and refused before any network call.
+- **Secrets and personal data.** No secret, token, recipient or name appeared in API responses or captured logs during the end-to-end run. Logs are redacted by pino `redact`.
+- **Low.** The audit log records gating reasons and contact ids, which is personal metadata kept locally; this is acceptable.
+
+**End-to-end (`test/m7Final.test.js`, fakes only):**
+1. Job, targeting, a background run with progress (a second concurrent run is refused with 409), and the four measures.
+2. A refused strong duplicate, and a same-name person shown as a possible duplicate rather than merged.
+3. Shortlist, approve with acknowledgement, and reject. The rejected person stays rejected after a later run.
+4. Drafts for approved people only. An unapproved draft is never sent.
+5. Sending refused by default (`EMAIL_SENDING_DISABLED`, with no Gmail call). With the switch turned on for the test, it needs recipient confirmation and then sends exactly once to a fake Gmail.
+
+**Test commands:**
+- Everything: `npm test`.
+- M7 only: `npm test --workspace server -- m7`.
+- Production build: `npm run build`.
+
+**Remaining limitations:**
+- SearXNG is not implemented (D3).
+- There is no merge or split for duplicates.
+- Stale approvals are flagged but never re-gated.
+- Client tests are static-markup renders, with no jsdom.
+- Live provider behaviour (Tavily, Hunter, Tomba, Gmail) is covered only by mocks in this milestone.
+
+**M7 completion checklist:**
+- [x] M7.1 evidence and trust
+- [x] M7.2 background runs
+- [x] M7.3 budgets and consent
+- [x] M7.4 targeting
+- [x] M7.5 scoring and gating
+- [x] M7.6 review UI
+- [x] M7.7 race fix, stale-approval warning, migration, security and end-to-end validation, docs
+
+
 ---
 
 ## 7. Risks, assumptions and open questions

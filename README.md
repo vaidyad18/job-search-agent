@@ -56,6 +56,8 @@ Open http://localhost:5173.
 
 On Windows, see **[docs/SETUP.md](docs/SETUP.md)** for the full guide (Windows commands, every variable, troubleshooting). For sending email, see **[docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md)**.
 
+For finding and reviewing people at a company (search provider and budget, Hunter/Tomba consent, targeting, review, and the sending switch), see **[docs/SETUP.md § 9](docs/SETUP.md#9-people-discovery-and-review-m7)**. Email sending is **off** unless `EMAIL_SENDING=enabled`.
+
 | Command | What it does |
 |---|---|
 | `npm run dev` | API on `127.0.0.1:4000` and UI on `localhost:5173` |
@@ -69,7 +71,7 @@ On Windows, see **[docs/SETUP.md](docs/SETUP.md)** for the full guide (Windows c
 | Gemini API (Google AI Studio) | Free tier, no card | Limits vary by model and change over time; see your project at aistudio.google.com/rate-limit. **On the free tier Google may use prompts to improve its products, and human reviewers may read them.** The app asks for consent before sending any profile data, and strips emails and phone numbers from resume text. |
 | Gmail API | Free | Unverified personal OAuth apps in "Testing" mode need reconnecting every 7 days (see GMAIL_SETUP.md). |
 | GitHub REST API | Free | 60 requests/hr without a token, 5,000 with a free token. |
-| Web search (Tavily / Serper / Brave / Google CSE) | Optional; free credits vary | Needed for LinkedIn-profile and web discovery. See docs/SETUP.md. |
+| Web search (Tavily / Serper / Brave) | Optional; free credits vary (Tavily capped at 900 credits a month by default) | Needed for LinkedIn-profile and web discovery. See docs/SETUP.md. |
 | Hunter.io / Tomba.io | Optional; limited free credits | Email-finder providers. Pattern guesses are labelled "inferred" and never sent to. |
 | Greenhouse / Lever / Ashby job-board APIs | Free, public | |
 

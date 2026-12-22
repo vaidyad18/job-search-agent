@@ -48,3 +48,14 @@ export function rankForJob(people) {
       a.id - b.id
   );
 }
+
+/**
+ * M7.7 stale-approval warning: the gating reasons that apply to someone right now, or null. Shown on the campaign
+ * and sending screens for people approved or shortlisted before their identity or employment changed. Information
+ * only: it never revokes an approval and never blocks drafting or sending (those keep their own safeguards).
+ */
+export function needsCheck(c) {
+  const reasons = c ? gateReasons(c) : [];
+  return reasons.length ? { reasons, messages: reasons.map((r) => GATE_REASONS[r]) } : null;
+}
+

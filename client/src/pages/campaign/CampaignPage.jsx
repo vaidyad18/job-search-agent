@@ -11,6 +11,7 @@ import { campaignsApi } from '../../api/campaigns.js';
 import { gmailApi } from '../../api/gmail.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS, TONES } from '../../lib/constants.js';
+import NeedsCheck from '../../components/contacts/NeedsCheck.jsx';
 import { cn } from '../../lib/cn.js';
 
 const STATE = {
@@ -71,6 +72,7 @@ function ContactCard({ row, onAction, onSendEmail, busy }) {
             </Link>
             <Badge tone={tone}>{label}</Badge>
             <Badge>{ROLE_LEVEL_LABELS[row.role_level] || 'Other'}</Badge>
+            <NeedsCheck check={row.needs_check} compact />
           </div>
           <div className="text-xs text-zinc-500">{row.designation}</div>
           {row.next_action && !terminal && <div className="mt-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">Next: {row.next_action}</div>}
@@ -166,6 +168,7 @@ function ContactCard({ row, onAction, onSendEmail, busy }) {
           <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-zinc-500 uppercase">
             <Bot className="size-3.5" /> Email · sent by the app after your approval
           </div>
+          <NeedsCheck check={row.needs_check} className="mb-2" />
           {row.email ? (
             <>
               <div className="text-xs text-zinc-500">
@@ -281,7 +284,7 @@ export default function CampaignPage() {
                             onChange={(e) => setSelected(e.target.checked ? [...sel, c.id] : sel.filter((x) => x !== c.id))}
                           />
                           <span>
-                            <span className="font-medium">{c.full_name}</span> <span className="text-xs text-zinc-500">· {ROLE_LEVEL_LABELS[c.role_level]}</span>
+                            <span className="font-medium">{c.full_name}</span> <span className="text-xs text-zinc-500">· {ROLE_LEVEL_LABELS[c.role_level]}</span> <NeedsCheck check={c.needs_check} compact />
                             <span className="block text-xs text-zinc-500">
                               {c.linkedin_url ? 'LinkedIn ✓' : 'No LinkedIn'} · {c.can_email ? 'Email ✓' : 'No sendable email'}
                               {c.review_status !== 'approved' && ' · approve on the Discover page first'}

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-
 import { Badge, Button, Skeleton } from '../ui/index.jsx';
 import { outreachApi } from '../../api/outreach.js';
 import { initials } from '../../lib/homeFlow.js';
+import NeedsCheck from '../contacts/NeedsCheck.jsx';
 import { cn } from '../../lib/cn.js';
 
 const STATUS = { draft: ['gray', 'Draft'], approved: ['green', 'Approved'] };
@@ -89,7 +90,10 @@ export default function DraftCard({ draft, onChange, onRemoved }) {
             {initials(draft.name)}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">{draft.name}</p>
+            <p className="flex items-center gap-1.5 text-sm font-medium text-zinc-900 dark:text-white">
+              <span className="truncate">{draft.name}</span>
+              <NeedsCheck check={draft.needsCheck} compact />
+            </p>
             <p className="truncate text-xs text-zinc-500">
               To: <span className="text-zinc-700 dark:text-zinc-300">{draft.to || 'no address'}</span>
               {draft.designation ? ` · ${draft.designation}` : ''}

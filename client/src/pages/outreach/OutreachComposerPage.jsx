@@ -10,6 +10,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { MESSAGE_TYPES, TONES, optionLabel } from '../../lib/constants.js';
 import { humanize, parseDbDate } from '../../lib/format.js';
 import SendPanel from './SendPanel.jsx';
+import NeedsCheck from '../../components/contacts/NeedsCheck.jsx';
 import TrackingPanel from './TrackingPanel.jsx';
 
 const EDITABLE = ['draft', 'approved'];
@@ -226,6 +227,7 @@ export default function OutreachComposerPage() {
                       {o.contact_name}
                     </Link>
                     <div className="text-xs text-zinc-500">{o.contact_designation}</div>
+                    <NeedsCheck check={o.contact_needs_check} className="mt-1.5" />
                     {o.channel === 'email' && (
                       <div className="pt-1 text-xs">
                         {o.contact_eligibility.can_email ? (

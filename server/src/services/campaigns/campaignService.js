@@ -13,6 +13,7 @@ import { profileService } from '../profile/profileService.js';
 import { aiConsentSatisfied } from '../../ai/index.js';
 import { hasJobDescription } from '../../ai/prompts/outreach.js';
 import { TERMINAL, ACTIONS, AWAITING_REPLY, canTransition } from './stateMachine.js';
+import { needsCheck } from '../contacts/scoring/gating.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 
 const OPEN_FU = ['pending', 'drafted', 'approved'];
@@ -107,6 +108,7 @@ export const campaignService = {
           due_followup_id: due?.id ?? null,
           can_email: !!contact.can_email,
           email_block_reason: contact.email_block_reason ?? null,
+          needs_check: needsCheck(contact), // M7.7: warning only (approved before identity/employment changed)
           linkedin: await outreachSummary(lo?.id),
           email: await outreachSummary(eo?.id),
           referral: fresh.referral_followup_id ? await followupService.get(fresh.referral_followup_id).catch(() => null) : null,
@@ -132,7 +134,7 @@ export const campaignService = {
         followups_due: count((r) => r.effective_state === 'followup_due'),
       },
       contacts: rows,
-      available: relevant.filter((c) => !inCampaign.has(c.id)).map((c) => ({ id: c.id, full_name: c.full_name, designation: c.designation, role_level: c.role_level, review_status: c.review_status, linkedin_url: c.linkedin_url, email: c.email, can_email: c.can_email, email_block_reason: c.email_block_reason, relevance_score: c.relevance_score })),
+      available: relevant.filter((c) => !inCampaign.has(c.id)).map((c) => ({ id: c.id, full_name: c.full_name, designation: c.designation, role_level: c.role_level, review_status: c.review_status, linkedin_url: c.linkedin_url, email: c.email, can_email: c.can_email, email_block_reason: c.email_block_reason, relevance_score: c.relevance_score, needs_check: needsCheck(c) })),
     };
   },
 
