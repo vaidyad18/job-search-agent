@@ -6,6 +6,7 @@ import JobsSection from '../components/dashboard/JobsSection.jsx';
 import OutreachSection from '../components/dashboard/OutreachSection.jsx';
 import FollowupsSection from '../components/dashboard/FollowupsSection.jsx';
 import RepliesSection from '../components/dashboard/RepliesSection.jsx';
+import PerformanceSection from '../components/analytics/PerformanceSection.jsx';
 import { useAsync } from '../hooks/useAsync.js';
 import { systemApi } from '../api/system.js';
 import { DASHBOARD_SECTIONS, overviewStats, sectionOrDefault } from '../lib/homeFlow.js';
@@ -100,6 +101,7 @@ export default function DashboardPage() {
           {section === 'outreach' && <OutreachSection onChanged={changed} onFollowups={() => select('followups')} />}
           {section === 'followups' && <FollowupsSection onChanged={changed} />}
           {section === 'replies' && <RepliesSection onChanged={changed} />}
+          {section === 'performance' && <PerformanceSection key={version} />}
         </div>
       </section>
     </div>

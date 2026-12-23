@@ -13,6 +13,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LEVEL_LABELS, TONES } from '../../lib/constants.js';
 import NeedsCheck from '../../components/contacts/NeedsCheck.jsx';
 import { cn } from '../../lib/cn.js';
+import CampaignPerformanceStrip from '../../components/analytics/CampaignPerformanceStrip.jsx';
 
 const STATE = {
   discovered: ['gray', 'Discovered'],
@@ -257,6 +258,8 @@ export default function CampaignPage() {
                 </Card>
               ))}
             </div>
+
+            {d.campaign && <CampaignPerformanceStrip jobId={jobId} />}
 
             <Card className="mb-6">
               <CardHeader

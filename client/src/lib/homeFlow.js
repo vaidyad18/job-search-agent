@@ -40,6 +40,7 @@ export const DASHBOARD_SECTIONS = [
   { id: 'outreach', label: 'Email outreach' },
   { id: 'followups', label: 'Follow-ups' },
   { id: 'replies', label: 'Replies' },
+  { id: 'performance', label: 'Performance' }, // M8.4
 ];
 export const sectionOrDefault = (id) => (DASHBOARD_SECTIONS.some((s) => s.id === id) ? id : DASHBOARD_SECTIONS[0].id);
 

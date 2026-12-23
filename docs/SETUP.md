@@ -225,6 +225,19 @@ npm test --workspace server -- m8Replies
 ```
 Fake Gmail and an in-memory database: no Gmail call is made.
 
+## 13. Campaign performance (M8.4)
+- **Dashboard → Performance** shows campaign, email, reply and follow-up figures for the last 30 days, 90 days, 12 months or all time, in your browser's time zone (weeks start on Monday). Each chart has **Show as table**.
+- Each started campaign's page shows a **Performance (all time)** strip for that campaign.
+- Everything is computed from what the app recorded, on each request. Opening these pages sends nothing, schedules nothing, never checks Gmail and changes no record.
+- **Not shown, because Gmail sending can't observe them:** opens, clicks and delivery. Paused and completed campaigns are not tracked either.
+- A reply counts **once per person**. Messages awaiting your review and dismissed messages never count. Reply rates appear once 5 or more people have been emailed.
+- "Approved now" in the funnel is each person's **current** review state: the app keeps no approval history.
+
+```bash
+npm test --workspace server -- m8Analytics
+```
+Synthetic records in an in-memory database, including a 5,000-conversation performance check.
+
 ## Troubleshooting
 
 | Symptom | Fix |

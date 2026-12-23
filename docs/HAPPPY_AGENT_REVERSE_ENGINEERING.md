@@ -1230,6 +1230,37 @@ Two parts. **Phase A** works with the default send-only Gmail permission. **Phas
 
 ---
 
+### M8.4 Campaign analytics and performance (implemented 2026-12-23)
+Read-only figures from stored records. No table, view, migration or materialised summary was added: everything is computed per request.
+
+**Code:** `repositories/analyticsRepository.js` (SELECTs only: ids, statuses, timestamps, flags; never names, addresses, subjects, bodies, notes or Gmail ids), `services/analytics/analyticsService.js` (every definition, as pure functions), `routes/analytics.js` mounted at `/api/analytics` (GET only, behind sign-in). Analytics never calls `campaignService.view()` / `sync()` (they write), the send path or Gmail. `campaign_contacts.state` is used only for `not_interested`, which only you set.
+
+**Endpoints** (all take `from`, `to` as local `YYYY-MM-DD`, inclusive, and `tz`; an unknown zone is a 400, no zone means the server's; strict query schemas):
+- `GET /overview?job_id`: campaigns, totals, funnel, email, linkedin, followups, outcomes, data_notes. `job_id` narrows to that job's campaign contacts.
+- `GET /trends?interval=day|week|month&job_id`: buckets of first_emails, followup_emails, replies and followups_done. Defaults to the last 30 days, 12 weeks or 12 months. At most 366 days, 260 weeks or 120 months (400 `TOO_MANY_BUCKETS`). Weeks start on Monday. Days are your local days (DST-safe through `zonedToUtc`).
+- `GET /campaigns?sort=started_at|enrolled|emails_sent|replied|reply_rate&dir&cursor&limit≤100`: one row per campaign, keyset-paged on (sort value, id). Hidden rates sort last.
+
+**Definitions:**
+- **Sent email:** `email_messages.status = 'sent'`, dated by `sent_at`. First email = no `followup_id`; follow-up email = has one. Drafts and approvals are never "sent".
+- **Failed attempts:** `failed` rows (retries count each). **Not delivered:** email conversations with a failed attempt and no sent email. **Needs your check:** `sending` rows (outcome unknown), never sent or failed.
+- **Confirmed reply (per conversation, never per message):** status `replied`, or `unsuccessful` with `replied_at` set and no `marked_no_response` event after the last `marked_replied` event (decision 3: replied → unsuccessful still counts, replied → no response is a correction). `email_replies` awaiting review or dismissed never count. **Detected** = first `marked_replied` event has `source: 'gmail'`; otherwise **recorded by you**.
+- **Reply rate:** replied ÷ email conversations whose first sent email is in the range. `null` and `reply_rate_hidden` when that base is under 5 (decision 4). The same minimum applies to the follow-up completion rate.
+- **Time to first reply:** median and mean of `replied_at` − first `sent_at`, clamped at 0 (a reply day you pick can precede the send by up to a day). A reply you recorded without a day is dated when you marked it: counted in `approximate_n`.
+- **Totals → confirmed replies:** replied conversations (any channel) with `replied_at` in the range.
+- **Funnel:** campaign contacts enrolled in the range, people currently rejected left out and counted (`rejected_excluded`). Stages: Enrolled → **Approved now (current state)** → Email sent (the campaign contact's email conversation has a sent row) → Confirmed reply. LinkedIn is reported apart.
+- **Approval history:** none is stored. Ordinary approvals are not audited and contacts have no approval time. The send guard has required `review_status = 'approved'` at send time since Gmail sending was added, but a person can be moved back to pending later. So stage 2 is the current state, and `nested` is true only when no emailed person is currently unapproved (`exceptions.sent_not_currently_approved`). `replied_without_sent_email` reports conversations marked replied with no sent email (manual marks).
+- **Follow-ups:** scheduled by `created_at`; sent / completed / skipped by you / closed by a reply by `completed_at` in the range; open and overdue are current figures without rejected people (as in M8.2). Completion rate = (sent + completed) ÷ (sent + completed + skipped by you). A snoozed or rescheduled follow-up is one row, so one follow-up.
+- **Outcomes:** `not_interested` (campaign state), and applications currently at interviewing or offer for jobs with a campaign, with `attribution: 'unavailable'` (decision 2). They are not a funnel stage.
+- **Campaign counts:** draft and active only; paused and completed are not tracked (decision 1). `duration_days` = `started_at` to the latest sent email or reply.
+
+**Performance:** each endpoint loads minimal rows with five queries and aggregates in JS. The first send time is computed from the email rows (a correlated MIN per conversation was O(n²) on SQLite). Trend bucketing converts one bucket start per bucket and binary-searches records. Test: 5,000 conversations, 20,000 emails, 50 campaigns, all three endpoints under 100 ms here (budget 1 s).
+
+**Client:** Dashboard tab **Performance** (`components/analytics/PerformanceSection.jsx`), `CampaignTable.jsx`, SVG/CSS charts in `charts.jsx` (no chart library: decision 8; categorical slots 1–2 of the validated reference palette, separate light and dark steps, legend for two series, hover and focus readout, **Show as table**), and `CampaignPerformanceStrip.jsx` on started campaign pages (`overview?job_id`, all time; it renders nothing until it loads, so the page never waits). Range presets are computed in your browser's zone and sent with `tz`. The existing dashboard summary keeps its server-local behaviour (decision 7).
+
+**Tests:** `server/test/m8Analytics.test.js` (28): definitions, retries, duplicates, decision 3, rate minimum, time to reply, funnel and its not-nested case, job scope, campaign statuses, outcomes, empty data, follow-ups, UTC / Asia/Kolkata / America/Los_Angeles DST, Monday weeks, months, validation, sorting and paging, sign-in, field allowlists, read-only (table snapshot before and after, no Google request, `view()` never called), records from the real send path, and the large dataset. Client: `components/analytics/__tests__/analytics.test.jsx` (10) plus the dashboard and shell tests updated for the fifth tab.
+
+**Known limits:** no approval history (above); campaign attribution of applications is unavailable; `cc.state` other than not_interested is not used because it is synced lazily; LinkedIn replies are only your own marks; deleting a contact cascades its outreach, so its history leaves the figures.
+
 ## 7. Risks, assumptions and open questions
 
 ### Risks

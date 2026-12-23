@@ -82,6 +82,7 @@ describe('dashboard page', () => {
       ['outreach', 'Loading emails'],
       ['followups', 'Loading follow-ups'],
       ['replies', 'Loading replies'],
+      ['performance', 'Loading performance'],
     ]) {
       const html = render(`/dashboard?section=${section}`);
       expect(html).toContain(`aria-label="${label}"`);

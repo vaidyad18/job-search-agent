@@ -27,7 +27,8 @@ export function isTimeZone(tz) {
 }
 
 const serverZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const zoneOrServer = (tz) => (tz && isTimeZone(tz) ? tz : serverZone());
+/** `tz` if it is a known IANA zone, else the server's zone (exported for M8.4 analytics). */
+export const zoneOrServer = (tz) => (tz && isTimeZone(tz) ? tz : serverZone());
 
 /** Wall-clock parts of `date` in `tz`. */
 function partsIn(date, tz) {

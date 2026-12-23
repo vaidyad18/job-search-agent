@@ -11,6 +11,7 @@ import outreachRoutes from './outreach.js';
 import gmailRoutes from './gmail.js';
 import followupRoutes from './followups.js';
 import replyRoutes from './replies.js';
+import analyticsRoutes from './analytics.js';
 import { jobCampaignRoutes, campaignContactRoutes } from './campaigns.js';
 import { discoveryService } from '../services/discovery/discoveryService.js';
 import companyRoutes from './companies.js';
@@ -42,6 +43,7 @@ router.use('/outreach', outreachRoutes);
 router.use('/gmail', gmailRoutes);
 router.use('/followups', followupRoutes);
 router.use('/replies', replyRoutes); // M8.3
+router.use('/analytics', analyticsRoutes); // M8.4 (read-only)
 router.get('/discovery/sources', async (_req, res) => res.json(await discoveryService.sourcesWithConsent()));
 router.use('/companies', companyRoutes);
 router.use('/applications', applicationRoutes);
