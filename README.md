@@ -63,7 +63,8 @@ For finding and reviewing people at a company (search provider and budget, Hunte
 | `npm run dev` | API on `127.0.0.1:4000` and UI on `localhost:5173` |
 | `npm run build` then `npm start` | One process on `localhost:4000`, serving the built UI |
 | `npm test` | Server API/DB tests (in-memory, fake external services) and client unit tests |
-| `npm run migrate` / `npm run migrate:rollback` | Database migrations (they also run automatically on start) |
+| `npm run migrate` / `npm run migrate:status` | Apply pending migrations (also automatic on start) / list applied and pending |
+| `npm run migrate:rollback:one` / `migrate:rollback:batch` | Preview a rollback; add `-- --yes` to run it (backup first). See docs/SETUP.md section 7 |
 
 ## Free-tier services and privacy
 | Service | Cost | Notes |

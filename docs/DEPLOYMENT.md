@@ -266,9 +266,12 @@ tokens after about 7 days: reconnect Gmail when that happens.
 3. Start the backend. It applies new database migrations by itself on start (`Batch N: …` in the log).
 4. If something is wrong, stop the backend and put the copied `server/data` back. That is the supported way back.
 
-Do not use `npm run migrate:rollback --workspace server` as an undo: it rolls back the whole **last batch**, and on an
-install whose tables were all created on the first start that batch is every table, so it deletes all your data.
-Restoring the copy is always safe.
+Keep a private copy of `.env` too: the backup needs the same `TOKEN_ENCRYPTION_KEY` to use the saved Gmail connection.
+
+Restoring the copy is the supported undo. The rollback commands (`npm run migrate:status`, `migrate:rollback:one`,
+`migrate:rollback:batch`, see SETUP section 7) only preview unless you add `--yes`, save a database copy first, and
+refuse under `NODE_ENV=production` without `--allow-production`. On an install whose tables were all created on the
+first start, the last batch is every table: a batch rollback deletes all your data.
 
 ## A11. Security limitations of this free setup
 

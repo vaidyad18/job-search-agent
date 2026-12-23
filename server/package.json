@@ -9,6 +9,10 @@
     "start": "node src/index.js",
     "migrate": "node src/db/migrate.js latest",
     "migrate:rollback": "node src/db/migrate.js rollback",
+    "migrate:status": "node src/db/migrate.js status",
+    "migrate:rollback:one": "node src/db/migrate.js rollback:one",
+    "migrate:rollback:batch": "node src/db/migrate.js rollback:batch",
+    "migrate:unlock": "node src/db/migrate.js unlock",
     "test": "vitest run",
     "auth:hash-password": "node scripts/authSetup.js hash-password",
     "auth:secret": "node scripts/authSetup.js secret"

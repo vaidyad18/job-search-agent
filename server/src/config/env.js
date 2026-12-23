@@ -89,7 +89,7 @@ const schema = z.object({
   // Background task runner (src/tasks). "off" stops it from starting with the server; tasks stay queued.
   TASK_RUNNER: z.enum(['on', 'off']).default('on'),
   TASK_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(300_000).default(5_000),
-  // Real email sending through Gmail. Default: enabled locally, DISABLED in production until set to "enabled".
+  // Real email sending through Gmail. Off unless set to exactly "enabled", in every environment (see emailSendingEnabledFrom).
   EMAIL_SENDING: z.enum(['enabled', 'disabled']).optional(),
 });
 
