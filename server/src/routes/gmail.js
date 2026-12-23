@@ -1,11 +1,16 @@
 import { Router } from 'express';
+import { z } from 'zod';
+import { validate } from '../middleware/validate.js';
 import { env } from '../config/env.js';
 import { gmailService } from '../services/gmail/gmailService.js';
 import { logger } from '../config/logger.js';
 
 const router = Router();
 router.get('/status', async (_req, res) => res.json(await gmailService.status()));
-router.post('/oauth/start', async (_req, res) => res.json(await gmailService.startAuth()));
+// M8.3: { enable_replies: true } only from the "Enable reply detection" action, after its explanation. Default: send only.
+router.post('/oauth/start', validate({ body: z.object({ enable_replies: z.literal(true).optional() }).strict().optional() }), async (req, res) =>
+  res.json(await gmailService.startAuth({ enableReplies: req.valid.body?.enable_replies === true }))
+);
 // Google redirects the browser here (GET). We never expose tokens — just redirect back to the UI.
 router.get('/oauth/callback', async (req, res) => {
   const back = new URL('/settings', env.CLIENT_ORIGIN);

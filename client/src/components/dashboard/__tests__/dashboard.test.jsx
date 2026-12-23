@@ -89,8 +89,8 @@ describe('dashboard page', () => {
     }
   });
 
-  it('says plainly that replies are recorded by the user, not read from Gmail', () => {
-    expect(text(render('/dashboard?section=replies'))).toContain("Replies aren't read from your inbox: Gmail is connected with permission to send only.");
+  it('the replies section renders (M8.3: the send-only / detection status is tested in components/replies)', () => {
+    expect(text(render('/dashboard?section=replies'))).toContain("Who answered, and who you're still waiting on.");
   });
 
   it('the follow-ups section has the M8.2 sections: Overdue / Today / Upcoming / Completed / Skipped', () => {

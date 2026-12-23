@@ -1176,6 +1176,57 @@ Follow-ups now have an exact due time, and the app shows reminders for them. Rem
 - Times you pick are converted to UTC by your browser, so a time that doesn't exist on a DST change day is adjusted by the browser. The server converts local times itself only for 09:00 (date-only values) and for day boundaries. If a boundary falls in a skipped hour, it uses the hour before.
 - Times are to the minute in the UI and to the second in the database.
 
+### M8.3 Reply tracking and response management (implemented 2026-12-23)
+Two parts. **Phase A** works with the default send-only Gmail permission. **Phase B** adds optional reply detection through `gmail.metadata`, requested only after an explicit **Enable reply detection** click and an explanation. Nothing in M8.3 sends, drafts, calls the AI or schedules anything because of a reply; detection can only stop a send.
+
+**Phase A (manual replies):**
+- `POST /api/outreach/:id/status` accepts `replied_at` (ISO with offset) with `status: 'replied'`. A time more than a minute in the future (`REPLY_IN_FUTURE`) or more than a day before the send (`REPLY_BEFORE_SEND`) is refused; on another status it is a 400.
+- A reply (yours, the campaign's or detected) closes open follow-ups with `status = 'skipped'` and `skip_reason = 'reply'`. API rows expose `closed_by_reply` (the reason itself is never returned) and the UI shows **Closed by reply**. Reopening is still refused while the conversation is replied. Not interested / unsuccessful still close them without a reason.
+- Outreach and dashboard rows carry the first sent email's `gmail_thread_id` for **Open in Gmail** (client-side link, hex ids only).
+- UI: **Record reply** dialog (day + note), reply badges on follow-up rows, the dashboard Replies tab, the message page and a new contact-page **Replies** card; Settings and the Replies tab state when detection is off.
+
+**OAuth:** `GMAIL_SCOPES` is unchanged (`openid email gmail.send`). `POST /api/gmail/oauth/start` with `{ enable_replies: true }` (strict body) is the only request that adds `gmail.metadata`. Granted scopes are stored filtered to the known ones; `GET /api/gmail/status` adds `can_read_replies`. Declining keeps a send-only connection.
+
+**Data model** (migration `20261225000021_reply_tracking.js`):
+- `email_replies`: `outreach_id` (cascade), `gmail_message_id` (unique), `gmail_thread_id`, `from_email` (lower-cased), `received_at` (from `internalDate`), `kind` (reply / other_sender / auto_reply / bounce), `status` (confirmed / needs_review / dismissed), `match_reason`, `reviewed_at`. No subject, snippet, body or other header.
+- `gmail_sync_runs`: trigger (manual / on_open / pre_send), status (running / ok / partial / failed), counts, safe `error_code`. A partial unique index allows one `running` row; the last 50 runs are kept.
+- `outreach.reply_checked_at`.
+- Rollback drops all three and keeps every earlier record (tested twice with data present). Suites that roll back by count have one more step.
+
+**Gmail client** (`integrations/google.js`, `gmailThreadMetadata`): `GET users/me/threads/{id}?format=metadata` with six `metadataHeaders` and a field mask. Errors map to codes only: 401 `GMAIL_RECONNECT_REQUIRED`, 403 `READ_SCOPE_MISSING` (or `GMAIL_RATE_LIMITED` for a rate-limit reason), 404 thread skipped, 429 `GMAIL_RATE_LIMITED`, 5xx / network `GMAIL_UNAVAILABLE`, other `GMAIL_READ_FAILED`. Gmail's message text never leaves the function.
+
+**Matching** (`services/replies/replyMatching.js`, pure):
+- Excluded: our own message ids, `SENT` / `DRAFT` labels, messages from the connected account, messages more than 5 minutes before the first send.
+- Bounce: from `mailer-daemon` / `postmaster`, or `multipart/report`. Automatic: `Auto-Submitted` other than `no`, `X-Autoreply`, `X-Autorespond`, `Precedence` auto_reply / bulk / junk / list. Both go to review.
+- Confirmed only for a non-automatic message whose `From` address equals the contact's email exactly (case-insensitive) in a thread linked to one conversation. Everything else (other sender, no address, shared thread) is `needs_review`.
+
+**Sync** (`services/replies/replySyncService.js`):
+- Threads: sent emails with a thread id from the last 90 days whose conversation is sent / no response, or replied in the last 30 days; oldest-checked first; at most 200.
+- One run at a time (409 `SYNC_RUNNING`; a run older than 10 minutes is marked `INTERRUPTED`), a 60-second manual cooldown (429 `SYNC_COOLDOWN`), on-open skipped when the last success is under 15 minutes old, and `POST /api/replies/sync` has its own rate limit (6/min, 60/h).
+- Each thread is recorded in one transaction. A Gmail message id is inserted once; a message already stored is never reclassified, so your decisions stand. A new confirmed reply on a sent / no-response conversation sets `replied`, `replied_at = received_at`, closes open follow-ups by reply, writes a `marked_replied` event with `{ source: 'gmail', reply_id }` and refreshes `next_followup_at`. Statuses you set (replied, unsuccessful) are never changed. Campaign rows follow through the existing sync on view.
+- A partial run (stopped by an error after some threads) keeps what it recorded.
+
+**Pre-send check:** before an email follow-up is reserved, when detection is on and the thread id is known, the thread is checked and recorded. A newly confirmed reply → 409 `REPLY_DETECTED` (the follow-up closes by reply); a message awaiting review that arrived after your last email → 409 `REPLY_NEEDS_REVIEW`. Nothing is reserved or sent. A revoked connection (401) stops the send; other read errors let the send go ahead as before M8.3 (fail-open, recorded as a failed `pre_send` run). The M8.1 atomic send recording, idempotency and daily limits are unchanged.
+
+**Timeline source 4** (`email_replies`, rank 70, id prefix `reply-`): confirmed → **Reply received**; needs_review → "Automatic reply received / Delivery failure reported / Message from someone else in the thread / Possible reply: needs your review"; dismissed rows are hidden. The detection mirror event (`marked_replied` with `source = 'gmail'`) is hidden, so a detected reply appears once; a reply you recorded yourself is a different fact and is shown too. The cursor's source range is now 1–4. No address, subject or Gmail id is shown.
+
+**API (sign-in, CSRF on writes, zod):**
+- `GET /api/replies/sync-status` → `{ available, reason, last_run, last_success_at, pending_review }`.
+- `POST /api/replies/sync` `{ trigger: 'manual' | 'on_open' }` → `{ ran, reason? , run? }`.
+- `GET /api/replies?status&contact_id&outreach_id&cursor&limit` (default: needs_review and confirmed). Items: listed fields only, no Gmail message id.
+- `POST /api/replies/:id/confirm` (from review or dismissed; repeat-safe) and `POST /api/replies/:id/dismiss` (from review; repeat-safe; a confirmed reply → 409 `REPLY_CONFIRMED`).
+
+**Client:** `ReplyDetectionPanel` (status, last check, error text, Check for replies, Enable reply detection), `EnableReplyDetectionDialog` (what is read / never read, then Continue to Google), `ReplyReviewList`, `ContactReplies`, `RecordReplyDialog`, the `useReplyDetection` hook (on-open check once per mount, no polling), and the follow-up editor refreshing after a pre-send 409.
+
+**Tests:** `server/test/m8Replies.test.js` (53, fake Google with metadata fixtures, no live Gmail) and `client/src/components/replies/__tests__/replies.test.jsx` (14).
+
+**Known limitations:**
+- Gmail's web URL for a thread (`#all/<threadId>`) is not a documented API; Open in Gmail is best effort.
+- A reply sent from a different address than the one on file (a personal address, an alias) is held for review, never confirmed automatically.
+- Detection runs only when you look (or before a follow-up send); a reply is not noticed while the app is closed.
+- If Gmail can't be read just before a follow-up send (other than a revoked connection), the send goes ahead as it did before M8.3.
+- `gmail.metadata` is a restricted scope: fine in Testing mode for your own account, where refresh tokens expire after 7 days.
+
 
 ---
 

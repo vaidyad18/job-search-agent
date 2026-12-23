@@ -6,7 +6,8 @@ import ScheduleDialog from './ScheduleDialog.jsx';
 import { followupsApi } from '../../api/followups.js';
 import { outreachApi } from '../../api/outreach.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { FOLLOWUPS_CHANGED, STATUS_LABELS, browserTimeZone, formatDue, kindLabel, notifyFollowupsChanged, relativeDue } from '../../lib/followups.js';
+import { followupStatusLabel } from '../../lib/replies.js';
+import { FOLLOWUPS_CHANGED, browserTimeZone, formatDue, kindLabel, notifyFollowupsChanged, relativeDue } from '../../lib/followups.js';
 
 /** Conversations you can follow up: sent, or waiting for a reply. */
 export const followupChoices = (outreach) =>
@@ -124,7 +125,7 @@ function FollowupLine({ f, now }) {
           {formatDue(f.due_at)}
         </time>
         <span className={f.overdue ? 'text-red-600 dark:text-red-400' : 'text-zinc-500'}>({relativeDue(f.due_at, now)})</span>
-        <Badge tone={f.status === 'approved' ? 'indigo' : 'gray'}>{STATUS_LABELS[f.status] || f.status}</Badge>
+        <Badge tone={f.status === 'approved' ? 'indigo' : 'gray'}>{followupStatusLabel(f)}</Badge>
       </div>
     </div>
   );

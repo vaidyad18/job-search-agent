@@ -54,7 +54,7 @@ export const followupRepository = {
       .join('contacts as k', 'k.id', 'o.contact_id')
       .select(
         'f.id', 'f.outreach_id', 'f.sequence_no', 'f.kind', 'f.status', 'f.due_at', 'f.due_date', 'f.completed_at', 'f.skip_reason',
-        'o.channel', 'o.status as outreach_status', 'o.job_id', 'o.contact_id', 'j.title as job_title', 'c.name as company_name',
+        'o.channel', 'o.status as outreach_status', 'o.replied_at', 'o.job_id', 'o.contact_id', 'j.title as job_title', 'c.name as company_name',
         'k.full_name as contact_name', 'k.review_status as contact_review_status',
         db.raw(`${lastTouch} AS last_interaction_at`),
         db.raw("COALESCE(f.completed_at, f.updated_at) AS done_at")
@@ -102,8 +102,12 @@ export const followupRepository = {
   },
 
   /** Cancel open follow-ups (e.g. when a reply arrives). */
-  closeOpen: (outreachId, status, db = getDb()) =>
-    db('followups').where({ outreach_id: outreachId }).whereIn('status', ['pending', 'drafted', 'approved']).update({ status, completed_at: db.fn.now(), updated_at: db.fn.now() }),
+  /** Close every open follow-up of a thread. M8.3: `reason` 'reply' marks follow-ups a reply closed ("Closed by reply"). */
+  closeOpen: (outreachId, status, db = getDb(), { reason } = {}) =>
+    db('followups')
+      .where({ outreach_id: outreachId })
+      .whereIn('status', ['pending', 'drafted', 'approved'])
+      .update({ status, completed_at: db.fn.now(), updated_at: db.fn.now(), ...(reason ? { skip_reason: reason } : {}) }),
 };
 
 export const addDays = (days) => {

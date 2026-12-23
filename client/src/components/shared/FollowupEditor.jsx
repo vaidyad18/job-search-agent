@@ -7,10 +7,11 @@ import { useAsync } from '../../hooks/useAsync.js';
 import { useClipboard } from '../../hooks/useClipboard.js';
 import { followupsApi } from '../../api/followups.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { formatDate, humanize } from '../../lib/format.js';
+import { formatDate } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
 import ScheduleDialog from '../followups/ScheduleDialog.jsx';
 import { browserTimeZone, formatDue, relativeDue } from '../../lib/followups.js';
+import { closedByReply, followupStatusLabel, notifyRepliesChanged } from '../../lib/replies.js';
 
 /** A stored UTC time ("YYYY-MM-DD HH:MM:SS") → ISO. */
 const isoOf = (t) => (t ? `${String(t).replace(' ', 'T')}Z` : null);
@@ -49,6 +50,13 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
       return r;
     } catch (err) {
       toast.error(err.message);
+      // M8.3: the pre-send check found a reply (or a message to review). Nothing was sent; show the new state.
+      if (err.code === 'REPLY_DETECTED' || err.code === 'REPLY_NEEDS_REVIEW') {
+        setConfirmSend(false);
+        notifyRepliesChanged();
+        onChanged();
+        state.reload?.();
+      }
     } finally {
       setBusy(null);
     }
@@ -60,7 +68,7 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
         {() => (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Badge tone={f.status === 'approved' ? 'indigo' : 'gray'}>{humanize(f.status)}</Badge>
+              <Badge tone={f.status === 'approved' || closedByReply(f) ? 'indigo' : 'gray'}>{followupStatusLabel(f)}</Badge>
               <span className="text-zinc-500">
                 Due {f.due_at ? formatDue(isoOf(f.due_at)) : formatDate(f.due_date)}
                 {open && f.due_at && ` (${relativeDue(isoOf(f.due_at))})`}
@@ -70,7 +78,7 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
                   Reschedule
                 </Button>
               )}
-              {['completed', 'skipped'].includes(f.status) && (
+              {['completed', 'skipped'].includes(f.status) && !(closedByReply(f) && f.outreach_status === 'replied') && (
                 <Button size="sm" variant="ghost" icon={RotateCcw} className="ml-auto" onClick={() => setScheduling('reopen')}>
                   Reopen
                 </Button>

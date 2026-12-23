@@ -6,7 +6,7 @@ import { z } from 'zod';
  */
 // Exactly the stored form (SQLite CURRENT_TIMESTAMP, UTC): it is compared as text, so no other form is accepted.
 const DB_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
-const cursorKey = z.object({ t: z.string().regex(DB_TIME), r: z.number().int().min(0).max(1000), s: z.number().int().min(1).max(3), i: z.number().int().positive() }).strict();
+const cursorKey = z.object({ t: z.string().regex(DB_TIME), r: z.number().int().min(0).max(1000), s: z.number().int().min(1).max(4), i: z.number().int().positive() }).strict();
 
 export const encodeCursor = (key) => Buffer.from(JSON.stringify(key)).toString('base64url');
 

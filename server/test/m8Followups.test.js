@@ -22,7 +22,7 @@ const db = () => getDb();
 const LOCAL = 'http://localhost:5173';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const ROW_KEYS = ['channel', 'company', 'completed_at', 'contact_id', 'contact_name', 'contact_rejected', 'due_at', 'id', 'job', 'kind', 'last_interaction_at', 'outreach_id', 'outreach_status', 'overdue', 'sequence_no', 'status'];
+const ROW_KEYS = ['channel', 'closed_by_reply', 'company', 'completed_at', 'contact_id', 'contact_name', 'contact_rejected', 'due_at', 'id', 'job', 'kind', 'last_interaction_at', 'outreach_id', 'outreach_status', 'overdue', 'replied_at', 'sequence_no', 'status']; // M8.3 adds closed_by_reply, replied_at
 const inHours = (h) => new Date(Date.now() + h * HOUR).toISOString();
 const setDue = (id, when) => db()('followups').where({ id }).update({ due_at: toDbTime(when), due_date: when.toISOString().slice(0, 10) }); // as if time passed
 const events = async (outreachId, type) => db()('outreach_events').where({ outreach_id: outreachId, event_type: type });
@@ -455,7 +455,7 @@ describe('M8.2 migration', () => {
   it('backfills 09:00 server time on the due date, rolls back and re-applies keeping every record', async () => {
     const { fid, o } = await sentEmail();
     await db()('followups').where({ id: fid }).update({ due_date: '2027-02-03', due_at: null });
-    await db().migrate.down();
+    while ((await db()('knex_migrations').where({ name: NAME })).length) await db().migrate.down(); // later migrations first
     expect((await db()('knex_migrations').where({ name: NAME })).length).toBe(0);
     expect(Object.keys((await db()('followups').where({ id: fid }).first()) || {})).not.toContain('due_at');
     await db().migrate.latest();

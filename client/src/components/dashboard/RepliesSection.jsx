@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Info, MessageSquareReply } from 'lucide-react';
+import { MessageSquareReply } from 'lucide-react';
 import { Button, EmptyState, ErrorState } from '../ui/index.jsx';
 import { RowsSkeleton, SectionHeader } from './shared.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -7,6 +7,19 @@ import { systemApi } from '../../api/system.js';
 import { outreachApi } from '../../api/outreach.js';
 import { formatDate } from '../../lib/format.js';
 import { awaitingReply, repliedRows } from '../../lib/dashboardFlow.js';
+import { gmailThreadUrl } from '../../lib/replies.js';
+import RecordReplyDialog from '../replies/RecordReplyDialog.jsx';
+import ReplyDetectionPanel from '../replies/ReplyDetectionPanel.jsx';
+
+function GmailLink({ r }) {
+  const url = gmailThreadUrl(r.gmail_thread_id);
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="text-xs text-indigo-600 hover:underline dark:text-indigo-400">
+      Open in Gmail
+    </a>
+  );
+}
 
 function Row({ r, children, meta }) {
   return (
@@ -25,13 +38,15 @@ function Row({ r, children, meta }) {
 }
 
 /**
- * E. Replies. Gmail is connected with permission to send only, so replies are never detected or assumed here:
- * they are what you record. Recording a reply stops the follow-ups for that email.
+ * E. Replies: who answered and who you're still waiting on. Replies are what you record (with the day they arrived and a
+ * note), plus, only if you turned on reply detection, what the app found in the threads it sent. Messages it isn't sure
+ * about wait for your review and never count as replies on their own. Recording a reply closes that email's follow-ups.
  */
 export default function RepliesSection({ onChanged }) {
   const state = useAsync(() => systemApi.dashboardOutreach(), []);
   const [busy, setBusy] = useState({});
   const [error, setError] = useState(null);
+  const [recording, setRecording] = useState(null);
 
   async function mark(r, status) {
     setBusy((b) => ({ ...b, [r.id]: status }));
@@ -54,10 +69,7 @@ export default function RepliesSection({ onChanged }) {
   return (
     <>
       <SectionHeader title="Replies" description="Who answered, and who you're still waiting on." />
-      <p className="flex items-start gap-2 border-b border-zinc-200 bg-zinc-50 px-5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/40 dark:text-zinc-400">
-        <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-        Replies aren't read from your inbox: Gmail is connected with permission to send only. When someone answers, record it here — that also stops their follow-ups.
-      </p>
+      <ReplyDetectionPanel onChanged={() => { state.reload(); onChanged?.(); }} />
       {error && (
         <p role="alert" className="border-b border-zinc-200 px-5 py-2.5 text-sm text-red-600 dark:border-zinc-800 dark:text-red-400">
           {error}
@@ -76,7 +88,9 @@ export default function RepliesSection({ onChanged }) {
             {replied.length ? (
               <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
                 {replied.map((r) => (
-                  <Row key={r.id} r={r} meta={`reply recorded ${formatDate(r.replied_at)}`} />
+                  <Row key={r.id} r={r} meta={`replied ${formatDate(r.replied_at)}`}>
+                    <GmailLink r={r} />
+                  </Row>
                 ))}
               </ul>
             ) : (
@@ -89,9 +103,10 @@ export default function RepliesSection({ onChanged }) {
               <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
                 {waiting.map((r) => (
                   <Row key={r.id} r={r} meta={`${r.status === 'no_response' ? 'marked no response' : 'sent'} ${formatDate(r.sent_at)}`}>
-                    <div className="flex shrink-0 gap-1.5">
-                      <Button size="sm" variant="secondary" loading={busy[r.id] === 'replied'} onClick={() => mark(r, 'replied')}>
-                        Got a reply
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <GmailLink r={r} />
+                      <Button size="sm" variant="secondary" onClick={() => setRecording(r)}>
+                        Record reply
                       </Button>
                       {r.status === 'sent' && (
                         <Button size="sm" variant="ghost" loading={busy[r.id] === 'no_response'} onClick={() => mark(r, 'no_response')}>
@@ -108,6 +123,7 @@ export default function RepliesSection({ onChanged }) {
           </section>
         </div>
       )}
+      <RecordReplyDialog outreach={recording} open={!!recording} onClose={() => setRecording(null)} onRecorded={() => { state.reload(); onChanged?.(); }} />
     </>
   );
 }

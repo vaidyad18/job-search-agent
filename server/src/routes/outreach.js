@@ -53,7 +53,8 @@ router.post('/:id/emails/resolve', validate({ params: idParam, body: z.object({ 
   await sendService.resolveUnknown(req.valid.params.id, req.valid.body);
   res.json(await outreachService.get(req.valid.params.id));
 });
-router.post('/:id/status', validate({ params: idParam, body: z.object({ status: z.enum(['sent', 'replied', 'no_response', 'unsuccessful']), note: optStr(500) }) }), async (req, res) =>
+// M8.3: replied_at (optional, ISO with a zone) is when the reply arrived, if not just now.
+router.post('/:id/status', validate({ params: idParam, body: z.object({ status: z.enum(['sent', 'replied', 'no_response', 'unsuccessful']), note: optStr(500), replied_at: dueAt.optional() }) }), async (req, res) =>
   res.json(await outreachService.setStatus(req.valid.params.id, req.valid.body))
 );
 router.post('/:id/followups', validate({ params: idParam, body: z.object({ due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), due_at: dueAt.optional(), tz: timeZone.optional() }) }), async (req, res) => {

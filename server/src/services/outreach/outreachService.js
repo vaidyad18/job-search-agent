@@ -89,7 +89,7 @@ export const outreachService = {
       warnings: lintMessage({ channel: o.channel, messageType: o.message_type, subject: o.subject, body: o.body || '', maxChars: await noteLimit(o.message_type), words: spec?.words }),
       events,
       emails,
-      followups,
+      followups: followups.map((f) => ({ ...f, closed_by_reply: f.status === 'skipped' && f.skip_reason === 'reply' })), // M8.3
       other_outreach_to_contact: others,
       contact_eligibility: contactService.emailEligibility(contact),
       // M7.7: warning only. Never changes eligibility, approval or the send checks.
@@ -196,7 +196,7 @@ export const outreachService = {
 };
 
 // ---- Manual status tracking (LinkedIn sends, replies, outcomes) ------------------------------
-import { resolveDue } from '../followups/schedule.js';
+import { resolveDue, toDbTime, fromDbTime } from '../followups/schedule.js';
 import { syncNextDue } from '../followups/followupService.js';
 
 const TRANSITIONS = {
@@ -210,23 +210,33 @@ const TRANSITIONS = {
  * `source` (M8.1) records who made the change: 'outreach' (you, on the message) or 'campaign' (a campaign action, which
  * records the same fact as its own campaign event). The timeline uses it to show each interaction exactly once.
  */
-outreachService.setStatus = async function setStatus(id, { status, note }, { source = 'outreach' } = {}) {
+outreachService.setStatus = async function setStatus(id, { status, note, replied_at }, { source = 'outreach' } = {}) {
   const o = await outreachRepository.findById(id);
   if (!o) throw notFound('Outreach');
   if (!TRANSITIONS[status]?.includes(o.status)) throw badRequest(`Can't change status from ${o.status} to ${status}`);
+  // M8.3: when you record a reply you can say when it arrived (now by default). Never in the future or before the send.
+  let repliedAt = null;
+  if (replied_at) {
+    if (status !== 'replied') throw badRequest('A received time goes with a reply only');
+    const at = new Date(replied_at);
+    if (at.getTime() > Date.now() + 60_000) throw badRequest('A reply can’t arrive in the future', { code: 'REPLY_IN_FUTURE' });
+    // A day's slack: a date you pick is sent as a time on that day in your zone.
+    if (o.sent_at && at.getTime() < fromDbTime(o.sent_at).getTime() - 86_400_000) throw badRequest('That is before the message was sent', { code: 'REPLY_BEFORE_SEND' });
+    repliedAt = toDbTime(at);
+  }
   if (status === 'sent' && o.channel === 'email') throw badRequest('Emails are marked sent automatically when sent through Gmail');
   const { followup_interval_days } = await settingsService.get();
   await getDb().transaction(async (trx) => {
     const patch = { status };
     if (status === 'sent') patch.sent_at = trx.fn.now();
-    if (status === 'replied') patch.replied_at = trx.fn.now();
+    if (status === 'replied') patch.replied_at = repliedAt ?? trx.fn.now();
     await outreachRepository.update(id, patch, trx);
     // A connection note gets no message follow-up (you can't message until they accept); campaigns track acceptance instead.
     if (status === 'sent' && o.message_type !== 'linkedin_connection') {
       await followupRepository.create({ outreach_id: id, sequence_no: await followupRepository.nextSequence(id, trx), ...resolveDue({ fallbackDays: followup_interval_days }), status: 'pending' }, trx);
     }
     // A reply or a final outcome closes any open follow-ups.
-    if (['replied', 'unsuccessful'].includes(status)) await followupRepository.closeOpen(id, 'skipped', trx);
+    if (['replied', 'unsuccessful'].includes(status)) await followupRepository.closeOpen(id, 'skipped', trx, { reason: status === 'replied' ? 'reply' : undefined });
     await outreachRepository.addEvent(id, status === 'sent' ? 'marked_sent_manually' : `marked_${status}`, { ...(note ? { note } : {}), source }, trx);
     await syncNextDue(id, trx);
   });

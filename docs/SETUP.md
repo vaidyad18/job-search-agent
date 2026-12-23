@@ -214,6 +214,17 @@ This runs the M8 server suites with an in-memory database and a fake Gmail. No e
 npm test --workspace server -- m8Followups
 ```
 
+## 12. Replies (M8.3)
+- **Record a reply yourself:** on the dashboard's Replies tab, the contact page's Replies card or the message page, click **Record reply**, pick the day it arrived and add an optional note. The conversation becomes "replied" and its open follow-ups show **Closed by reply**.
+- **Open in Gmail** appears for emails the app sent (it opens the thread in Gmail's web app).
+- **Reply detection is optional and off by default.** Gmail is connected with send-only permission, so the app says "Automatic reply detection is off". To turn it on, click **Enable reply detection** and read the explanation first. It needs the extra `gmail.metadata` permission (headers and labels only, never message text). See [GMAIL_SETUP.md](GMAIL_SETUP.md#optional-reply-detection-m83).
+- With it on: **Check for replies**, an automatic check when you open the dashboard or a contact (if the last one is over 15 minutes old), and **Needs your review** for messages the app can't be sure about. Nothing is ever sent because of a reply.
+
+```bash
+npm test --workspace server -- m8Replies
+```
+Fake Gmail and an in-memory database: no Gmail call is made.
+
 ## Troubleshooting
 
 | Symptom | Fix |

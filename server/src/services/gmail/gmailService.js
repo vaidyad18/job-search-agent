@@ -4,7 +4,7 @@ import { oauthRepository, emailRepository } from '../../repositories/gmailReposi
 import { settingsService } from '../settings/settingsService.js';
 import { encrypt, decrypt } from '../../utils/crypto.js';
 import { AppError } from '../../utils/errors.js';
-import { createPkce, buildAuthUrl, exchangeCode, refreshAccessToken, revokeToken, emailFromIdToken, GMAIL_SCOPES } from '../../integrations/google.js';
+import { createPkce, buildAuthUrl, exchangeCode, refreshAccessToken, revokeToken, emailFromIdToken, KNOWN_SCOPES, GMAIL_METADATA_SCOPE } from '../../integrations/google.js';
 import { logger } from '../../config/logger.js';
 import { emailSendingEnabled } from './sendingSwitch.js';
 
@@ -20,9 +20,12 @@ function assertConfigured() {
 export const gmailService = {
   async status() {
     const [token, settings, sentToday] = await Promise.all([oauthRepository.getToken(PROVIDER), settingsService.get(), emailRepository.countToday()]);
+    const scopes = token?.scopes?.split(' ') ?? [];
     return {
       configured: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.TOKEN_ENCRYPTION_KEY),
       connected: !!token,
+      // M8.3: automatic reply detection needs the optional metadata permission (see "Enable reply detection").
+      can_read_replies: !!token && scopes.includes(GMAIL_METADATA_SCOPE),
       account_email: token?.account_email ?? null,
       scopes: token?.scopes?.split(' ') ?? [],
       connected_at: token?.updated_at ?? null,
@@ -32,14 +35,17 @@ export const gmailService = {
     };
   },
 
-  /** Begin OAuth: random state + PKCE verifier (encrypted at rest, 10-minute expiry). */
-  async startAuth() {
+  /**
+   * Begin OAuth: random state + PKCE verifier (encrypted at rest, 10-minute expiry). `enableReplies` (M8.3) adds the
+   * optional metadata permission, and only when you clicked "Enable reply detection"; otherwise the scopes are unchanged.
+   */
+  async startAuth({ enableReplies = false } = {}) {
     assertConfigured();
     const state = crypto.randomBytes(24).toString('base64url');
     const { verifier, challenge } = createPkce();
     const expires = new Date(Date.now() + STATE_TTL_MIN * 60_000).toISOString().replace('T', ' ').slice(0, 19);
     await oauthRepository.saveState({ state, code_verifier_enc: encrypt(verifier), expires_at: expires });
-    return { url: buildAuthUrl({ state, challenge }) };
+    return { url: buildAuthUrl({ state, challenge, enableReplies }) };
   },
 
   /** OAuth redirect handler. Returns the email of the connected account. */
@@ -56,7 +62,7 @@ export const gmailService = {
     }
     if (!tokens.refresh_token) throw new AppError(400, 'Google did not return a refresh token. Remove the app at myaccount.google.com/permissions and connect again.', { code: 'OAUTH_NO_REFRESH' });
     const email = emailFromIdToken(tokens.id_token);
-    await oauthRepository.upsertToken({ provider: PROVIDER, account_email: email, refresh_token_enc: encrypt(tokens.refresh_token), scopes: granted.filter((s) => GMAIL_SCOPES.includes(s)).join(' '), updated_at: new Date().toISOString().replace('T', ' ').slice(0, 19) });
+    await oauthRepository.upsertToken({ provider: PROVIDER, account_email: email, refresh_token_enc: encrypt(tokens.refresh_token), scopes: granted.filter((s) => KNOWN_SCOPES.includes(s)).join(' '), updated_at: new Date().toISOString().replace('T', ' ').slice(0, 19) });
     accessCache = { token: tokens.access_token, expiresAt: Date.now() + (Number(tokens.expires_in || 3600) - 60) * 1000 };
     logger.info('Gmail connected');
     return email;

@@ -318,7 +318,7 @@ export const campaignService = {
         if (outStatus) await outreachService.setStatus(o.id, { status: outStatus, note }, { source: 'campaign' });
         else await followupRepository.closeOpen(o.id, 'skipped');
       }
-      for (const o of [lo, eo].filter(Boolean)) await followupRepository.closeOpen(o.id, 'skipped');
+      for (const o of [lo, eo].filter(Boolean)) await followupRepository.closeOpen(o.id, 'skipped', undefined, { reason: action === 'replied' ? 'reply' : undefined });
       await transition(cc, target, { event: action, note, patch: { next_action: null, next_action_at: null } });
     }
     return this.view(job.id);

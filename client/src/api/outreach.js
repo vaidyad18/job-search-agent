@@ -12,7 +12,8 @@ export const outreachApi = {
   restore: (id, versionId) => unwrap(http.post(`/outreach/${id}/versions/${versionId}/restore`)),
   dismissClaim: (id, claimId) => unwrap(http.post(`/outreach/${id}/claims/${claimId}/dismiss`)),
   approve: (id) => unwrap(http.post(`/outreach/${id}/approve`)),
-  setStatus: (id, status, note) => unwrap(http.post(`/outreach/${id}/status`, { status, note })),
+  // M8.3: `extra` is { note, replied_at } (or a note string, as before)
+  setStatus: (id, status, extra) => unwrap(http.post(`/outreach/${id}/status`, { status, ...(typeof extra === 'string' ? { note: extra } : clean(extra)) })),
   scheduleFollowup: (id, due_date) => unwrap(http.post(`/outreach/${id}/followups`, due_date ? { due_date } : {})),
   remove: (id) => unwrap(http.delete(`/outreach/${id}`)),
 };

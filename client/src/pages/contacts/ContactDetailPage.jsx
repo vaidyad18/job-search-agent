@@ -10,6 +10,7 @@ import { MeasureDetails, RelevanceDetails } from '../../components/contacts/Meas
 import { PossibleDuplicates } from '../../components/contacts/DuplicateReview.jsx';
 import InteractionTimeline from '../../components/contacts/InteractionTimeline.jsx';
 import ContactFollowups from '../../components/followups/ContactFollowups.jsx';
+import ContactReplies from '../../components/replies/ContactReplies.jsx';
 import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
 import { SELECTION, reviewOne } from '../../lib/peopleReview.js';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -233,6 +234,9 @@ export default function ContactDetailPage() {
                 )}
               </Card>
             </div>
+          </div>
+          <div className="mt-6">
+            <ContactReplies contactId={c.id} />
           </div>
           <div className="mt-6">
             <ContactFollowups contactId={c.id} rejected={c.review_status === 'rejected'} />

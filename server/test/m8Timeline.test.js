@@ -321,7 +321,8 @@ describe('M8.1 migration', () => {
     events: await db()('outreach_events').orderBy('id').select(),
     emails: await db()('email_messages').orderBy('id').select(),
     campaignEvents: await db()('campaign_events').orderBy('id').select(),
-    outreach: await db()('outreach').orderBy('id').select(),
+    // reply_checked_at belongs to M8.3 (rolled back with it, below 019); every column that 019 saw must survive.
+    outreach: (await db()('outreach').orderBy('id').select()).map(({ reply_checked_at: _r, ...o }) => o),
   });
 
   it('rolls back and re-applies with data present, keeping every record', async () => {

@@ -59,6 +59,16 @@ function createPeopleBulkLimiter({ perMinute, perHour }) {
   return [rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'people-bulk-minute' }), rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'people-bulk-hour' })];
 }
 
+/** Reply checks (POST /api/replies/sync, M8.3): each reads up to 200 Gmail threads. Every environment, after sign-in and CSRF. */
+export const REPLY_SYNC_LIMIT = Object.freeze({ perMinute: 6, perHour: 60 });
+const REPLY_SYNC_PATH = /^\/replies\/sync\/?$/;
+function createReplySyncLimiter({ perMinute, perHour }) {
+  const message = { error: { code: 'RATE_LIMITED', message: 'Too many reply checks. Wait a few minutes before checking again.' } };
+  const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'reply-sync', validate: { xForwardedForHeader: false }, message };
+  const skip = (req) => !(req.method === 'POST' && REPLY_SYNC_PATH.test(req.path));
+  return [rateLimit({ ...options, windowMs: 60_000, limit: perMinute, skip, identifier: 'reply-sync-minute' }), rateLimit({ ...options, windowMs: 3_600_000, limit: perHour, skip, identifier: 'reply-sync-hour' })];
+}
+
 function createDiscoveryRunLimiter({ perMinute, perHour }) {
   const message = { error: { code: 'RATE_LIMITED', message: 'Too many discovery runs requested. Runs already queued will still happen; wait a few minutes before starting more.' } };
   const options = { standardHeaders: 'draft-8', legacyHeaders: false, keyGenerator: () => 'discovery-runs', validate: { xForwardedForHeader: false }, message };
@@ -80,6 +90,7 @@ function createDiscoveryRunLimiter({ perMinute, perHour }) {
  *   providerActionLimit — { perMinute, perHour } for per-contact provider actions (default PROVIDER_ACTION_LIMIT).
  *   targetingLimit — { perMinute, perHour } for targeting edits (default TARGETING_EDIT_LIMIT).
  *   peopleBulkLimit — { perMinute, perHour } for bulk review / shortlist of a job's people (default PEOPLE_BULK_LIMIT).
+ *   replySyncLimit — { perMinute, perHour } for reply checks (default REPLY_SYNC_LIMIT).
  */
 export function createApp({
   allowedHosts = env.ALLOWED_HOST_LIST,
@@ -96,6 +107,7 @@ export function createApp({
   providerActionLimit = PROVIDER_ACTION_LIMIT,
   targetingLimit = TARGETING_EDIT_LIMIT,
   peopleBulkLimit = PEOPLE_BULK_LIMIT,
+  replySyncLimit = REPLY_SYNC_LIMIT,
 } = {}) {
   // Fail closed: production, or any non-local host, must have sign-in AND a proxy credential (env.js also refuses to start).
   if (accessRequired({ production, allowedHosts })) {
@@ -105,7 +117,7 @@ export function createApp({
   const sessionAuth = auth ? createSessionAuth({ config: auth, secureCookies: production || allowedHosts.length > 0, clientOrigin, storeFile: sessionFile, now, loginLimit }) : null;
 
   const app = express();
-  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit), ...createTargetingLimiter(targetingLimit), ...createPeopleBulkLimiter(peopleBulkLimit)];
+  const discoveryRunLimiter = [...createDiscoveryRunLimiter(discoveryRunLimit), ...createProviderActionLimiter(providerActionLimit), ...createTargetingLimiter(targetingLimit), ...createPeopleBulkLimiter(peopleBulkLimit), ...createReplySyncLimiter(replySyncLimit)];
   app.disable('x-powered-by');
   // Forwarded headers (X-Forwarded-For etc.) are never trusted: behind the tunnel every request shares one rate-limit
   // bucket, which is stricter, and nothing a caller sends can change how it is identified.

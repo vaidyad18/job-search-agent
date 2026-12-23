@@ -579,6 +579,7 @@ describe('migration', () => {
   it('is reversible and leaves the jobs table and its data alone', async () => {
     const s = await addSource();
     await svc().runSource(s.id);
+    await db().migrate.down(); // M8.3 (reply tracking)
     await db().migrate.down(); // M8.2 (follow-up due_at)
     await db().migrate.down(); // M8.1 (outreach timeline indexes)
     await db().migrate.down(); // M7.5 (contact scoring)

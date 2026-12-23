@@ -454,6 +454,7 @@ describe('migration', () => {
     await api.post('/api/job-feed').send({ company: { name: 'Acme' }, title: 'Backend Engineer' });
     await api.get('/api/job-feed');
     expect(Number((await db()('job_matches').count({ n: '*' }).first()).n)).toBe(1);
+    await db().migrate.down(); // M8.3 (reply tracking)
     await db().migrate.down(); // M8.2 (follow-up due_at)
     await db().migrate.down(); // M8.1 (outreach timeline indexes)
     await db().migrate.down(); // M7.5 (contact scoring)

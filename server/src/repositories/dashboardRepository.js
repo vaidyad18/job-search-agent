@@ -146,6 +146,7 @@ export const dashboardRepository = {
         lastSend('e.id').as('last_email_id'),
         lastSend('e.status').as('last_send_status'),
         lastSend('e.error').as('last_send_error'),
+        db.raw("(SELECT e.gmail_thread_id FROM email_messages e WHERE e.outreach_id = o.id AND e.status = 'sent' AND e.gmail_thread_id IS NOT NULL ORDER BY e.id LIMIT 1) AS gmail_thread_id"),
         db('followups as f').whereRaw('f.outreach_id = o.id').whereIn('f.status', OPEN_FU).min('f.due_date').as('next_followup_due'),
         db('followups as f').whereRaw('f.outreach_id = o.id').whereIn('f.status', ['sent']).count('*').as('followups_sent')
       )

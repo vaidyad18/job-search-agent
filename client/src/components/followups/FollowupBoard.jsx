@@ -5,8 +5,9 @@ import { Badge, Button, EmptyState, ErrorState, Skeleton } from '../ui/index.jsx
 import ScheduleDialog from './ScheduleDialog.jsx';
 import { followupsApi } from '../../api/followups.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { FOLLOWUPS_CHANGED, SECTIONS, SNOOZE_CHOICES, STATUS_LABELS, browserTimeZone, formatDue, kindLabel, mergeFollowups, notifyFollowupsChanged, relativeDue } from '../../lib/followups.js';
+import { FOLLOWUPS_CHANGED, SECTIONS, SNOOZE_CHOICES, browserTimeZone, formatDue, kindLabel, mergeFollowups, notifyFollowupsChanged, relativeDue } from '../../lib/followups.js';
 import { cn } from '../../lib/cn.js';
+import { closedByReply, followupStatusLabel } from '../../lib/replies.js';
 
 /**
  * M8.2 follow-up board: Overdue, Today, Upcoming, Completed and Skipped, with counts, quick actions and "Load more".
@@ -165,7 +166,8 @@ export function FollowupRow({ f, section, actions = {}, busy = false, now }) {
             {f.contact_name}
           </Link>
           <span className="text-zinc-500">{f.company}</span>
-          <Badge tone={f.status === 'approved' ? 'indigo' : f.status === 'drafted' ? 'blue' : f.status === 'sent' || f.status === 'completed' ? 'green' : 'gray'}>{STATUS_LABELS[f.status] || f.status}</Badge>
+          <Badge tone={closedByReply(f) || f.status === 'sent' || f.status === 'completed' ? 'green' : f.status === 'approved' ? 'indigo' : f.status === 'drafted' ? 'blue' : 'gray'}>{followupStatusLabel(f)}</Badge>
+          {f.outreach_status === 'replied' && <Badge tone="green">Replied{f.replied_at ? ` ${formatDue(f.replied_at)}` : ''}</Badge>}
           {f.contact_rejected && <Badge tone="amber">Contact rejected</Badge>}
         </div>
         <div className="text-xs text-zinc-500">
@@ -184,7 +186,7 @@ export function FollowupRow({ f, section, actions = {}, busy = false, now }) {
             </>
           ) : (
             <span className="text-zinc-500">
-              {f.status === 'skipped' ? 'Skipped' : 'Done'} {f.completed_at ? formatDue(f.completed_at) : ''}
+              {closedByReply(f) ? 'Closed by reply' : f.status === 'skipped' ? 'Skipped' : 'Done'} {f.completed_at ? formatDue(f.completed_at) : ''}
             </span>
           )}
           <span className="text-zinc-400" aria-hidden="true">
@@ -222,7 +224,8 @@ export function FollowupRow({ f, section, actions = {}, busy = false, now }) {
             </Button>
           </>
         )}
-        {done && f.status !== 'sent' && (
+        {/* A follow-up closed by a reply stays closed while the conversation is replied (the server refuses it too). */}
+        {done && f.status !== 'sent' && !(closedByReply(f) && f.outreach_status === 'replied') && (
           <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => actions.reopen?.(f)} disabled={busy}>
             Reopen
           </Button>

@@ -23,6 +23,8 @@ export const TYPE_ICONS = {
   followup_skipped: CalendarX,
   followup_reopened: RotateCcw,
   response_recorded: MessageSquareReply,
+  reply_received: MessageSquareReply, // M8.3: found by reply detection
+  reply_needs_review: HelpCircle,
   no_response_recorded: Clock,
   marked_unsuccessful: XCircle,
   not_interested: ThumbsDown,
@@ -49,6 +51,7 @@ export const OUTCOMES = {
   scheduled: { label: 'Scheduled', tone: 'indigo' },
   skipped: { label: 'Skipped', tone: 'gray' },
   reopened: { label: 'Reopened', tone: 'indigo' },
+  needs_review: { label: 'Needs your review', tone: 'amber' },
 };
 export const outcomeDisplay = (outcome) => OUTCOMES[outcome] || (outcome ? { label: String(outcome).replace(/_/g, ' '), tone: 'gray' } : null);
 

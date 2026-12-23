@@ -9,6 +9,7 @@ import { settingsService } from '../settings/settingsService.js';
 import { sendTrackedEmail } from '../gmail/sendService.js';
 import { syncNextDue, completeFollowup, OPEN_FOLLOWUP_STATUSES } from './followupRecording.js';
 import { resolveDue, dayBounds, fromDbTime } from './schedule.js';
+import { replySyncService } from '../replies/replySyncService.js';
 import { encodeCursor } from '../../schemas/timeline.js';
 import { generateStructured, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, buildFacts, outreachOutput } from '../../ai/prompts/outreach.js';
@@ -156,6 +157,9 @@ export const followupService = {
         overdue: open && r.due_at < bounds.now,
         completed_at: iso(r.completed_at),
         last_interaction_at: iso(r.last_interaction_at),
+        // M8.3: closed because the person replied (not a reason you typed: that is never returned)
+        closed_by_reply: r.status === 'skipped' && r.skip_reason === 'reply',
+        replied_at: iso(r.replied_at),
       })),
       next_cursor: more && last ? encodeCursor({ t: open ? last.due_at : last.done_at, r: 0, s: 1, i: last.id }) : null,
     };
@@ -229,6 +233,9 @@ PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
     if (!confirm_to || confirm_to.toLowerCase() !== String(f.contact_email).toLowerCase()) throw badRequest('Send confirmation does not match the recipient', { code: 'CONFIRMATION_MISMATCH' });
     const o = await outreachRepository.findById(f.outreach_id);
     const first = await emailRepository.lastSentForOutreach(o.id);
+    // M8.3: with reply detection on, check the thread first. A new reply (or a message awaiting your review) stops this
+    // send with 409 before anything is reserved or sent; a confirmed reply also closes the follow-up.
+    await replySyncService.preSendCheck(o.id, first?.gmail_thread_id);
     // M8.1: the follow-up is completed in the same transaction that records its email as sent.
     await sendTrackedEmail({
       outreach: o,
