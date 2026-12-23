@@ -1,6 +1,7 @@
 {
   "name": "job-search-agent",
   "private": true,
+  "type": "module",
   "version": "0.1.0",
   "workspaces": [
     "server",
@@ -15,7 +16,9 @@
     "migrate:status": "npm run migrate:status -w server",
     "migrate:rollback:one": "npm run migrate:rollback:one -w server --",
     "migrate:rollback:batch": "npm run migrate:rollback:batch -w server --",
-    "migrate:unlock": "npm run migrate:unlock -w server"
+    "migrate:unlock": "npm run migrate:unlock -w server",
+    "db:backup": "npm run db:backup -w server --",
+    "db:check": "npm run db:check -w server"
   },
   "engines": {
     "node": ">=20.12"

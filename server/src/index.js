@@ -2,9 +2,12 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { migrateLatest, closeDb } from './db/connection.js';
 import { createApp } from './app.js';
+import { preparePrivateDataDir } from './config/dataDir.js';
 import { closeBrowser } from './services/jobs/browserRender.js';
 import { getTaskRunner } from './tasks/index.js';
 
+// R1.3: on a cloud volume (DATA_DIR), the data folders exist and are private before the database opens.
+preparePrivateDataDir({ dataPath: env.DATA_PATH, uploadPath: env.UPLOAD_PATH, log: (o, m) => logger.warn(o, m) });
 await migrateLatest();
 // Express 5 passes a bind failure (e.g. EADDRINUSE) to this callback instead of throwing: treat it as fatal rather
 // than reporting "listening" for a server that is not.

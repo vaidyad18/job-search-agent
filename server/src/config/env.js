@@ -19,6 +19,28 @@ export const SEARCH_PROVIDERS = ['none', 'tavily', 'serper', 'brave'];
 export const searchProviderFrom = (value) => (value === 'google_cse' || value === '' ? 'none' : value);
 
 const optional = z.string().trim().optional().transform((v) => (v ? v : undefined));
+
+/**
+ * R1.3: where the database and uploads live. Without DATA_DIR: DATABASE_FILE (default data/app.db) and UPLOAD_DIR
+ * (default data/uploads), relative to server/, exactly as before. With DATA_DIR: both default to inside it (app.db,
+ * uploads), relative values are taken inside it, and a path outside it is refused, so nothing persistent can end up on
+ * a container's temporary filesystem by mistake. Sessions and backups sit next to the database, so inside DATA_DIR too.
+ */
+export function resolveDataPaths({ dataDir, databaseFile, uploadDir, serverRoot }) {
+  if (!dataDir) {
+    const db = databaseFile ?? 'data/app.db';
+    return { dataDir: null, databasePath: db === ':memory:' ? ':memory:' : path.resolve(serverRoot, db), uploadPath: path.resolve(serverRoot, uploadDir ?? 'data/uploads') };
+  }
+  const base = path.resolve(serverRoot, dataDir);
+  const inside = (p, name) => {
+    const full = path.resolve(base, p);
+    const rel = path.relative(base, full);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`${name} must be inside DATA_DIR (${base})`);
+    return full;
+  };
+  const db = databaseFile ?? 'app.db';
+  return { dataDir: base, databasePath: db === ':memory:' ? ':memory:' : inside(db, 'DATABASE_FILE'), uploadPath: inside(uploadDir ?? 'uploads', 'UPLOAD_DIR') };
+}
 // An empty value in .env for these keys (e.g. `OLLAMA_NUM_CTX=`) means "use the default".
 const BLANK_MEANS_DEFAULT = ['BROWSER_RENDERING', 'BROWSER_EXECUTABLE_PATH', 'BROWSER_RENDER_TIMEOUT_MS', 'BROWSER_IDLE_CLOSE_MS', 'AI_FALLBACK', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OLLAMA_EMBED_MODEL', 'OLLAMA_NUM_CTX', 'OLLAMA_MAX_CTX', 'OLLAMA_NUM_PREDICT', 'OLLAMA_KEEP_ALIVE', 'OLLAMA_TIMEOUT_MS', 'ALLOWED_HOSTS', 'CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'PROXY_SHARED_SECRET', 'EMAIL_SENDING', 'APP_PASSWORD_HASH', 'SESSION_SECRET', 'SESSION_TTL_HOURS', 'TASK_RUNNER', 'TASK_POLL_INTERVAL_MS'];
 
@@ -28,14 +50,18 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   CLIENT_ORIGIN: z.string().url().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  DATABASE_FILE: z.string().default('data/app.db'),
-  UPLOAD_DIR: z.string().default('data/uploads'),
+  // R1.3: DATA_DIR (e.g. /data, a persistent volume) holds everything that must survive a restart: the database (and its
+  // WAL files), uploads, sessions.json and migration backups. Unset: the local defaults below, as before.
+  DATA_DIR: optional,
+  DATABASE_FILE: optional,
+  UPLOAD_DIR: optional,
   TOKEN_ENCRYPTION_KEY: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 bytes)')
     .optional()
     .or(z.literal('').transform(() => undefined)),
-  AI_PROVIDER: z.enum(['ollama', 'gemini', 'mock']).default('ollama'),
+  // `none` (R1.3): AI is turned off; nothing is contacted. For a cloud backend, which can't reach Ollama on your laptop.
+  AI_PROVIDER: z.enum(['ollama', 'gemini', 'mock', 'none']).default('ollama'),
   // Optional cloud fallback, used only if the primary is unavailable AND the user enabled ai_data_consent.
   AI_FALLBACK: z.enum(['none', 'gemini']).default('none'),
   OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
@@ -135,6 +161,14 @@ try {
 export const emailSendingEnabledFrom = (value) => value === 'enabled';
 
 // The raw values are dropped from `env`: only the parsed forms below are kept.
+let DATA_PATHS;
+try {
+  DATA_PATHS = resolveDataPaths({ dataDir: parsed.data.DATA_DIR, databaseFile: parsed.data.DATABASE_FILE, uploadDir: parsed.data.UPLOAD_DIR, serverRoot: SERVER_ROOT });
+} catch (err) {
+  console.error(`Invalid environment configuration:\n  - ${err.message}`);
+  process.exit(1);
+}
+
 const { APP_PASSWORD_HASH: _hash, SESSION_SECRET: _sessionSecret, ...publicData } = parsed.data;
 export const env = Object.freeze({
   ...publicData,
@@ -145,11 +179,9 @@ export const env = Object.freeze({
   EMAIL_SENDING_ENABLED: emailSendingEnabledFrom(parsed.data.EMAIL_SENDING),
   /** Set when .env still names a removed search provider (google_cse): search is then off and a warning is logged. */
   SEARCH_PROVIDER_REMOVED: process.env.SEARCH_PROVIDER?.trim() === 'google_cse' ? 'google_cse' : null,
-  DATABASE_PATH:
-    parsed.data.DATABASE_FILE === ':memory:'
-      ? ':memory:'
-      : path.resolve(SERVER_ROOT, parsed.data.DATABASE_FILE),
-  UPLOAD_PATH: path.resolve(SERVER_ROOT, parsed.data.UPLOAD_DIR),
+  DATA_PATH: DATA_PATHS.dataDir,
+  DATABASE_PATH: DATA_PATHS.databasePath,
+  UPLOAD_PATH: DATA_PATHS.uploadPath,
   isTest: parsed.data.NODE_ENV === 'test',
   BROWSER_RENDERING: parsed.data.BROWSER_RENDERING ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'auto'),
   isDev: parsed.data.NODE_ENV === 'development',
@@ -161,7 +193,7 @@ export function integrationStatus() {
     ai: {
       provider: env.AI_PROVIDER,
       configured: env.AI_PROVIDER === 'gemini' ? !!env.GEMINI_API_KEY : true,
-      model: { ollama: env.OLLAMA_MODEL, gemini: env.GEMINI_MODEL, mock: 'mock' }[env.AI_PROVIDER],
+      model: { ollama: env.OLLAMA_MODEL, gemini: env.GEMINI_MODEL, mock: 'mock', none: 'turned off' }[env.AI_PROVIDER],
       fallback: env.AI_FALLBACK,
     },
     github: { tokenConfigured: !!env.GITHUB_TOKEN },

@@ -24,7 +24,7 @@ export function errorHandler(err, req, res, _next) {
   }
   if (err?.name === 'MulterError') {
     const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-    return res.status(status).json({ error: { code: err.code, message: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 5 MB)' : err.message } });
+    return res.status(status).json({ error: { code: err.code, message: err.code === 'LIMIT_FILE_SIZE' ? 'File too large. Resumes can be up to 4 MB.' : err.message } });
   }
   if (err?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Malformed JSON body' } });

@@ -9,6 +9,8 @@ import path from 'node:path';
  * - `rollback:one`  undoes exactly one migration: the most recent one applied.
  * - `rollback:batch` undoes the whole last batch. `rollback` (the original command) is the same thing.
  * - `unlock`        frees a migration lock left by a crashed run. Changes no table.
+ * - `backup`        (R1.3) an online copy of the database (SQLite backup API, safe while the app runs). Changes nothing.
+ * - `check`         (R1.3) integrity, migrations, record counts and resume files present. Read-only; counts only.
  *
  * A rollback first shows what it would undo and changes nothing unless `--yes` is given. With NODE_ENV=production it
  * also needs `--allow-production`. Before undoing anything it takes an online backup of the database (SQLite's backup
@@ -58,11 +60,33 @@ export async function backupDatabase(db, { dir, label = 'backup', now = new Date
   }
 }
 
+/** Tables counted by `check` (counts only, never contents). */
+export const CHECK_TABLES = ['jobs', 'companies', 'contacts', 'outreach', 'email_messages', 'followups', 'email_replies', 'campaigns', 'resume_files', 'applications', 'oauth_tokens', 'tasks'];
+
+/** Integrity and completeness report for a database and its resume folder (used after a restore or a move). */
+export async function checkDatabase(db, { uploadPath } = {}) {
+  const integrity = (await db.raw('PRAGMA integrity_check'))[0]?.integrity_check;
+  const foreignKeyProblems = (await db.raw('PRAGMA foreign_key_check')).length;
+  const journal = (await db.raw('PRAGMA journal_mode'))[0]?.journal_mode;
+  const status = await migrationStatus(db);
+  const counts = {};
+  for (const t of CHECK_TABLES) counts[t] = (await db.schema.hasTable(t)) ? Number((await db(t).count({ n: '*' }).first()).n) : null;
+  let resumes = null;
+  if (uploadPath && (await db.schema.hasTable('resume_files'))) {
+    const dir = path.join(uploadPath, 'resumes');
+    const stored = (await db('resume_files').pluck('stored_path')).map((p) => path.basename(p));
+    const present = fs.existsSync(dir) ? new Set(fs.readdirSync(dir)) : new Set();
+    resumes = { records: stored.length, files: present.size, missing: stored.filter((f) => !present.has(f)).length };
+  }
+  const ok = integrity === 'ok' && foreignKeyProblems === 0 && !status.locked && (!resumes || resumes.missing === 0);
+  return { ok, integrity, foreign_key_problems: foreignKeyProblems, journal_mode: journal, applied: status.applied.length, pending: status.pending.length, locked: status.locked, counts, resumes };
+}
+
 /**
  * Run a command. Returns { code, lines } (exit code and what to print); never calls process.exit, so it can be tested.
  * `flags`: { yes, allowProduction }; `env`: { production }.
  */
-export async function runMigrationCommand(db, command, { flags = {}, env = {}, backupDir, now } = {}) {
+export async function runMigrationCommand(db, command, { flags = {}, env = {}, backupDir, now, uploadPath } = {}) {
   const lines = [];
   const out = (s) => lines.push(s);
   switch (command) {
@@ -79,6 +103,25 @@ export async function runMigrationCommand(db, command, { flags = {}, env = {}, b
       for (const p of s.pending) out(`  ${p}`);
       if (s.locked) out('LOCKED: a migration run did not finish. Make sure no server or migration is running, then run migrate:unlock.');
       return { code: 0, lines };
+    }
+    case 'backup': {
+      const file = await backupDatabase(db, { dir: flags.out || backupDir, label: 'manual', now });
+      if (!file) {
+        out('Nothing to back up: the database is in memory.');
+        return { code: 1, lines };
+      }
+      out(`Backup: ${file}`);
+      out('This copies the database only. Copy the uploads folder (resumes) and keep .env (TOKEN_ENCRYPTION_KEY) privately as well.');
+      return { code: 0, lines };
+    }
+    case 'check': {
+      const r = await checkDatabase(db, { uploadPath });
+      out(`Integrity: ${r.integrity}; foreign key problems: ${r.foreign_key_problems}; journal: ${r.journal_mode}`);
+      out(`Migrations: ${r.applied} applied, ${r.pending} pending${r.locked ? ', LOCKED' : ''}`);
+      out(`Records: ${Object.entries(r.counts).map(([t, n]) => `${t}=${n ?? '-'}`).join(' ')}`);
+      if (r.resumes) out(`Resume files: ${r.resumes.records} recorded, ${r.resumes.files} present, ${r.resumes.missing} missing`);
+      out(r.ok ? 'OK' : 'PROBLEM: see above');
+      return { code: r.ok ? 0 : 1, lines };
     }
     case 'unlock': {
       await db.migrate.forceFreeMigrationsLock();
@@ -127,7 +170,7 @@ export async function runMigrationCommand(db, command, { flags = {}, env = {}, b
       return { code: 0, lines };
     }
     default:
-      out(`Unknown command: ${command}. Use latest, status, rollback:one, rollback:batch or unlock.`);
+      out(`Unknown command: ${command}. Use latest, status, rollback:one, rollback:batch, unlock, backup or check.`);
       return { code: 64, lines };
   }
 }

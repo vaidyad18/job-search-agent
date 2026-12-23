@@ -15,7 +15,9 @@
     "migrate:unlock": "node src/db/migrate.js unlock",
     "test": "vitest run",
     "auth:hash-password": "node scripts/authSetup.js hash-password",
-    "auth:secret": "node scripts/authSetup.js secret"
+    "auth:secret": "node scripts/authSetup.js secret",
+    "db:backup": "node src/db/migrate.js backup",
+    "db:check": "node src/db/migrate.js check"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

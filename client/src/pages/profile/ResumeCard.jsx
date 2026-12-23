@@ -7,6 +7,7 @@ import { profileApi } from '../../api/profile.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { formatDate } from '../../lib/format.js';
 import ExtractReviewModal from './ExtractReviewModal.jsx';
+import { RESUME_MAX_LABEL, resumeFileProblem } from '../../lib/resumeUpload.js';
 
 export default function ResumeCard({ resumes, onResumesChange, onProfileImported, aiConsent }) {
   const toast = useToast();
@@ -20,6 +21,8 @@ export default function ResumeCard({ resumes, onResumesChange, onProfileImported
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const problem = resumeFileProblem(file);
+    if (problem) return toast.error(problem);
     setUploading(true);
     try {
       const r = await profileApi.uploadResume(file);
@@ -71,7 +74,7 @@ export default function ResumeCard({ resumes, onResumesChange, onProfileImported
     <Card>
       <CardHeader
         title="Resume"
-        description="PDF, DOCX or TXT up to 5 MB. Text is extracted locally."
+        description={`PDF, DOCX or TXT up to ${RESUME_MAX_LABEL}. Text is extracted locally.`}
         action={
           <>
             <input ref={inputRef} type="file" accept=".pdf,.docx,.txt" className="hidden" onChange={upload} />

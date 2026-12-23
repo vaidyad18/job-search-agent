@@ -127,7 +127,10 @@ What you get:
   `uploads/` with your resumes, and `sessions.json`, which only keeps you signed in), **and** your `.env`, kept
   separately and privately: without the same `TOKEN_ENCRYPTION_KEY` the restored Gmail connection can't be used.
 - **Copy files only while the server is stopped.** A plain copy of `app.db` while the server runs can miss recent
-  writes or be inconsistent. The rollback commands below take a safe online copy themselves.
+  writes or be inconsistent. `npm run db:backup` (below) takes a safe online copy while it runs, and so does every
+  rollback command.
+- **Cloud backend (Railway):** set `DATA_DIR=/data` (the volume). The database, its WAL files, resumes, `sessions.json`
+  and backups then all live there. See DEPLOYMENT.md Part C, including how to move an existing install.
 - **Migrations** run automatically when the server starts. Back up before updating. Commands (from the repo root):
 
   | Command | What it does |
@@ -138,6 +141,8 @@ What you get:
   | `npm run migrate:rollback:batch` | Shows the whole last batch it would undo. Add `-- --yes` to undo it. |
   | `npm run migrate:rollback` | The original command: the same as `migrate:rollback:batch`, and now also asks for `--yes`. |
   | `npm run migrate:unlock` | Frees a lock left by a crashed migration run. Changes no table. |
+  | `npm run db:backup` | An online copy of the database in `server/data/backups/` (or `-- --out <folder>`). Safe while the server runs. |
+  | `npm run db:check` | Integrity, migrations, record counts and missing resume files. Read-only; shows counts, never contents. |
 
   Every rollback first saves a copy of the database in `server/data/backups/` and stops if it can't. With
   `NODE_ENV=production` a rollback also needs `--allow-production`. Rolling back deletes what the migration added,

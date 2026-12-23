@@ -6,6 +6,7 @@ import { AppError } from '../utils/errors.js';
 import { createGeminiProvider } from './providers/gemini.js';
 import { createMockProvider } from './providers/mock.js';
 import { createOllamaProvider } from './providers/ollama.js';
+import { createNoneProvider } from './providers/none.js';
 import { settingsService } from '../services/settings/settingsService.js';
 
 /**
@@ -23,6 +24,7 @@ import { settingsService } from '../services/settings/settingsService.js';
 
 function buildProvider(name) {
   if (name === 'mock') return createMockProvider();
+  if (name === 'none') return createNoneProvider();
   if (name === 'gemini') return createGeminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL });
   if (name === 'ollama') {
     return createOllamaProvider({

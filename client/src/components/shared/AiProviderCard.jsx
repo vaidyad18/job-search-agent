@@ -6,6 +6,7 @@ import { systemApi } from '../../api/system.js';
 const code = 'rounded bg-zinc-100 px-1 dark:bg-zinc-800';
 
 function StatusBadge({ h }) {
+  if (h.provider === 'none') return <Badge tone="gray">Off</Badge>;
   if (h.reachable && h.model_available) return <Badge tone="green">Ready</Badge>;
   if (h.reachable) return <Badge tone="amber">Model missing</Badge>;
   return <Badge tone="red">Unavailable</Badge>;
@@ -29,14 +30,14 @@ export default function AiProviderCard() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="font-medium">
-                      {h.provider} · {h.model}
+                      {h.provider === 'none' ? 'AI turned off on this server' : `${h.provider} · ${h.model}`}
                     </span>
                     <StatusBadge h={h} />
-                    <Badge tone={h.local ? 'indigo' : 'gray'}>{h.local ? 'Local' : 'Cloud'}</Badge>
+                    {h.provider !== 'none' && <Badge tone={h.local ? 'indigo' : 'gray'}>{h.local ? 'Local' : 'Cloud'}</Badge>}
                   </div>
                   <div className="mt-0.5 text-xs text-zinc-500">
                     {h.base_url ? `${h.base_url} · ` : ''}
-                    {h.local ? 'No data-sharing consent needed.' : 'Needs "Allow sending profile and resume data to a cloud AI provider" for profile-based features.'}
+                    {h.provider === 'none' ? 'Nothing is sent to any AI service.' : h.local ? 'No data-sharing consent needed.' : 'Needs "Allow sending profile and resume data to a cloud AI provider" for profile-based features.'}
                   </div>
                 </div>
                 <Button variant="secondary" onClick={state.reload} loading={state.loading}>

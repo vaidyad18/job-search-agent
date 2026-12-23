@@ -7,7 +7,10 @@ import { basicsSchema, PROFILE_SECTIONS, SECTION_NAMES } from '../schemas/profil
 import { profileService } from '../services/profile/profileService.js';
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+// R1.3: 4 MB, so a whole upload (multipart overhead included) fits Vercel's 4.5 MB request limit. Larger files are refused
+// with 413 LIMIT_FILE_SIZE, never truncated.
+export const RESUME_MAX_BYTES = 4 * 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RESUME_MAX_BYTES, files: 1 } });
 const sectionParam = z.object({ section: z.enum(SECTION_NAMES) });
 const sectionItemParam = sectionParam.extend({ id: z.coerce.number().int().positive() });
 
