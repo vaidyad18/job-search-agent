@@ -1,7 +1,8 @@
 /**
- * Vercel Function (R1.3): the same-origin /api/* proxy for the Vercel-hosted frontend, in front of the Railway backend.
+ * Vercel Function (R1.3, R1.4): the same-origin /api/* proxy for the Vercel-hosted frontend, in front of the backend on
+ * AWS EC2 (Caddy terminating HTTPS, then the API container).
  *
- * Browser ──► https://<project>.vercel.app ──/api/*──► this function ──(X-Proxy-Auth)──► https://<service>.up.railway.app
+ * Browser ──► https://<project>.vercel.app ──/api/*──► this function ──HTTPS + X-Proxy-Auth──► https://<elastic-ip> (Caddy)
  *
  * It runs the tested Cloudflare Pages proxy (functions/api/[[path]].js) unchanged: same header allowlist, session cookie
  * only, X-Proxy-Auth added here and never sent to the browser, Origin check on writes, redirect rewriting, Set-Cookie
@@ -25,7 +26,8 @@ export const vercelPlatform = {
   },
   maxBodyBytes: VERCEL_MAX_BODY_BYTES,
   timeoutMs: 55_000, // below the function's maxDuration (60 s in vercel.json)
-  coldStart: { retryMs: 2_000 }, // Railway Free sleeps when idle; the first request may meet an edge 502 while it wakes
+  // While the API container restarts (deploy, crash, reboot) Caddy answers 502: a GET is retried once, writes never.
+  unavailableRetry: { retryMs: 2_000 },
   unreachableMessage: 'The API is not reachable right now. Try again shortly.',
 };
 

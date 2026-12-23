@@ -129,8 +129,8 @@ What you get:
 - **Copy files only while the server is stopped.** A plain copy of `app.db` while the server runs can miss recent
   writes or be inconsistent. `npm run db:backup` (below) takes a safe online copy while it runs, and so does every
   rollback command.
-- **Cloud backend (Railway):** set `DATA_DIR=/data` (the volume). The database, its WAL files, resumes, `sessions.json`
-  and backups then all live there. See DEPLOYMENT.md Part C, including how to move an existing install.
+- **The server (AWS EC2):** `DATA_DIR=/data`, the EBS volume. The database, its WAL files, resumes, `sessions.json`
+  and backups then all live there. See DEPLOYMENT.md, including how to move this local install to it (section 14).
 - **Migrations** run automatically when the server starts. Back up before updating. Commands (from the repo root):
 
   | Command | What it does |

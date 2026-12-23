@@ -173,15 +173,16 @@ function upstreamSetCookies(headers) {
  *   clientIp(request)  the visitor's IP as set by the platform's edge (Pages: CF-Connecting-IP; Vercel: x-real-ip)
  *   maxBodyBytes       request body cap (Vercel's platform limit is 4.5 MB)
  *   timeoutMs          give up on the API after this long: 504 API_TIMEOUT, never retried
- *   coldStart          { retryMs } for a backend that sleeps when idle (Railway): an edge error while it wakes becomes
- *                      503 API_STARTING, and a GET/HEAD is retried once after retryMs. Writes are never retried.
+ *   unavailableRetry   { retryMs } for a backend behind its own reverse proxy (R1.4: Caddy on EC2): while the app is
+ *                      restarting, the reverse proxy answers a non-JSON 502/503/504. Such an answer, or no answer, becomes
+ *                      503 API_UNAVAILABLE, and a GET/HEAD is retried once after retryMs. Writes are never retried.
  *   unreachableMessage text of the 502 when the API can't be reached
  */
 export const DEFAULT_PLATFORM = {
   clientIp: (request) => request.headers.get('cf-connecting-ip'),
   maxBodyBytes: MAX_BODY_BYTES,
   timeoutMs: null,
-  coldStart: null,
+  unavailableRetry: null,
   unreachableMessage: 'The API is not reachable right now (is the laptop and tunnel running?)',
 };
 const EDGE_ERROR_STATUSES = new Set([502, 503, 504]);
@@ -235,7 +236,7 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
   const send = () => fetchImpl(target.toString(), { method: request.method, headers, body, redirect: 'manual', ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}) });
   // The app itself always answers errors with JSON; a 502/503/504 that isn't JSON comes from the platform's edge.
   const edgeError = (res) => EDGE_ERROR_STATUSES.has(res.status) && !(res.headers.get('content-type') || '').includes('application/json');
-  const canRetry = opts.coldStart && SAFE_METHODS.has(request.method);
+  const canRetry = opts.unavailableRetry && SAFE_METHODS.has(request.method);
   let upstream;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -246,14 +247,14 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
       }
       upstream = null;
     }
-    const failed = !upstream || (opts.coldStart && edgeError(upstream));
+    const failed = !upstream || (opts.unavailableRetry && edgeError(upstream));
     if (!failed) break;
     if (canRetry && attempt === 1) {
       await upstream?.body?.cancel?.().catch(() => {});
-      await sleep(opts.coldStart.retryMs);
+      await sleep(opts.unavailableRetry.retryMs);
       continue;
     }
-    if (opts.coldStart) return jsonError(503, 'API_STARTING', 'The API is starting up after being idle. Try again in a few seconds.');
+    if (opts.unavailableRetry) return jsonError(503, 'API_UNAVAILABLE', 'The API is not responding right now (it may be restarting). Try again in a minute.');
     return jsonError(502, 'API_UNREACHABLE', opts.unreachableMessage);
   }
 

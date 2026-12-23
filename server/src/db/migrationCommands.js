@@ -60,6 +60,12 @@ export async function backupDatabase(db, { dir, label = 'backup', now = new Date
   }
 }
 
+/** R1.4: the reason to refuse a database command run as root against a DATA_DIR (null when it may run). */
+export function refuseAsRoot({ uid, dataPath }) {
+  if (uid !== 0 || !dataPath) return null;
+  return 'Refusing to run as root: the database belongs to the app user. In the container run: docker compose exec -u node app node server/src/db/migrate.js <command>';
+}
+
 /** Tables counted by `check` (counts only, never contents). */
 export const CHECK_TABLES = ['jobs', 'companies', 'contacts', 'outreach', 'email_messages', 'followups', 'email_replies', 'campaigns', 'resume_files', 'applications', 'oauth_tokens', 'tasks'];
 

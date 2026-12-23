@@ -20,7 +20,8 @@ export function loginErrorMessage(err) {
     case 'NETWORK_ERROR':
     case 'TIMEOUT':
     case 'API_UNREACHABLE':
-      return 'The server is not reachable right now. Is the laptop, backend and tunnel running?';
+    case 'API_UNAVAILABLE':
+      return 'The server is not reachable right now. Try again in a minute.';
     default:
       return err?.status >= 500 ? 'The server could not complete the sign-in. Try again shortly.' : 'Sign-in failed. Try again.';
   }

@@ -1,5 +1,6 @@
 /**
- * Deployment settings for running behind a Cloudflare Tunnel (see docs/DEPLOYMENT.md).
+ * Deployment settings for running behind a proxy: the Vercel Function in front of AWS EC2 (docs/DEPLOYMENT.md), or a
+ * Cloudflare Tunnel (docs/DEPLOYMENT_LAPTOP.md).
  *
  * The user's own sign-in (APP_PASSWORD_HASH + SESSION_SECRET, see auth/ and middleware/sessionAuth.js) is always
  * required when the API is exposed. On top of it, the backend must only accept requests from the Pages Function:
@@ -21,6 +22,26 @@ export const LOCAL_HOSTNAMES = Object.freeze(['localhost', '127.0.0.1', '[::1]',
 export const TEAM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 export const AUD_RE = /^[0-9a-f]{64}$/;
 const HOSTNAME_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+/**
+ * R1.4: a server reached by its public IPv4 address (an EC2 Elastic IP with an IP-address certificate) has that address
+ * as its Host. Only public unicast addresses: private, loopback, link-local, shared (CGNAT), multicast and reserved
+ * ranges are refused, so a misconfiguration can't open the API to an internal address.
+ */
+export function isPublicIPv4(h) {
+  if (!IPV4_RE.test(h)) return false;
+  const [a, b] = h.split('.').map(Number);
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false; // shared address space (CGNAT)
+  if (a === 169 && b === 254) return false; // link-local (incl. the EC2 metadata service)
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0) return false; // 192.0.0.0/24 and the 192.0.2.0/24 documentation range
+  if (a === 198 && (b === 18 || b === 19 || b === 51)) return false; // benchmarking, documentation
+  if (a === 203 && b === 0) return false; // 203.0.113.0/24 documentation
+  return true;
+}
 
 const list = (v) =>
   String(v ?? '')
@@ -28,11 +49,12 @@ const list = (v) =>
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-/** Parse ALLOWED_HOSTS: bare public hostnames only (no scheme, port, path, wildcard or IP). Throws on anything else. */
+/** Parse ALLOWED_HOSTS: bare public hostnames or public IPv4 addresses (no scheme, port, path, wildcard, IPv6 or private
+ * address). Throws on anything else. */
 export function parseAllowedHosts(value) {
   const hosts = list(value);
   for (const h of hosts) {
-    if (!HOSTNAME_RE.test(h)) throw new Error(`ALLOWED_HOSTS: "${h}" is not a bare hostname (e.g. api.example.com — no scheme, port, path or wildcard)`);
+    if (!HOSTNAME_RE.test(h) && !isPublicIPv4(h)) throw new Error(`ALLOWED_HOSTS: "${h}" is not a bare hostname or public IPv4 address (e.g. api.example.com or the EC2 Elastic IP — no scheme, port, path or wildcard)`);
     if (LOCAL_HOSTNAMES.includes(h)) throw new Error(`ALLOWED_HOSTS: "${h}" is always allowed; list only the public tunnel hostname`);
   }
   return [...new Set(hosts)];

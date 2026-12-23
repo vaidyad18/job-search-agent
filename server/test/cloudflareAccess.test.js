@@ -133,8 +133,10 @@ describe('deployment configuration', () => {
   it('parses ALLOWED_HOSTS strictly', () => {
     expect(parseAllowedHosts('')).toEqual([]);
     expect(parseAllowedHosts(' API.Example.com , api.example.com')).toEqual(['api.example.com']);
-    for (const bad of ['https://api.example.com', 'api.example.com:443', '*.example.com', 'api.example.com/x', '1.2.3.4', 'localhost'])
+    for (const bad of ['https://api.example.com', 'api.example.com:443', '*.example.com', 'api.example.com/x', '10.1.2.3', '1.2.3.4:443', 'localhost'])
       expect(() => parseAllowedHosts(bad)).toThrow();
+    // R1.4: a public IPv4 address (the EC2 Elastic IP) is allowed; private and special ranges are not (r1Aws.test.js).
+    expect(parseAllowedHosts('1.2.3.4')).toEqual(['1.2.3.4']);
   });
 
   it('parses Access settings and requires both together', () => {

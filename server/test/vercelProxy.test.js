@@ -1,9 +1,10 @@
 /**
- * R1.3: the Vercel Function (api/proxy.js) in front of a Railway-hosted backend.
+ * R1.3/R1.4: the Vercel Function (api/proxy.js) in front of the backend on AWS EC2 (Caddy at the Elastic IP, then the
+ * API container).
  *
  * Unit tests cover the Vercel specifics: the rewrite (/api/<path> → /api/proxy?__path=<path>), Vercel's client IP header,
- * the 4.5 MB body cap, timeouts and a backend that sleeps when idle (Railway Free). The chain tests run
- * browser → Vercel Function → simulated Railway edge → the real Express app, with fake Google, and check the same
+ * the 4.5 MB body cap, timeouts and an API container that is restarting behind Caddy. The chain tests run
+ * browser → Vercel Function → simulated Caddy on EC2 → the real Express app, with fake Google, and check the same
  * guarantees as the Pages + Quick Tunnel setup: secret never in the browser, session cookie only, CSRF, rate limits per
  * visitor, Gmail OAuth redirect, and resume uploads up to 4 MB. No real network, Gmail or AI call is made.
  */
@@ -22,10 +23,11 @@ import { SESSION_COOKIE } from '../../functions/api/[[path]].js';
 import { TEST_AUTH, TEST_PASSWORD } from './authHelpers.js';
 
 const SECRET = crypto.randomBytes(32).toString('base64url');
-const RAILWAY_HOST = 'job-agent-api-production.up.railway.app';
+// A public address standing in for the EC2 Elastic IP (synthetic; nothing is contacted).
+const API_HOST = '13.232.10.20';
 const VERCEL = 'https://job-agent.vercel.app';
-const VERCEL_ENV = { API_ORIGIN: `https://${RAILWAY_HOST}`, PROXY_SHARED_SECRET: SECRET };
-const railwayApp = (opts = {}) => createApp({ production: true, allowedHosts: [RAILWAY_HOST], access: null, proxySecret: SECRET, auth: TEST_AUTH, clientOrigin: VERCEL, ...opts });
+const VERCEL_ENV = { API_ORIGIN: `https://${API_HOST}`, PROXY_SHARED_SECRET: SECRET };
+const ec2App = (opts = {}) => createApp({ production: true, allowedHosts: [API_HOST], access: null, proxySecret: SECRET, auth: TEST_AUTH, clientOrigin: VERCEL, ...opts });
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 /** How Vercel's rewrite (vercel.json) hands a request to the function. */
 const rewritten = (p) => {
@@ -45,7 +47,7 @@ function recorder(reply = () => json({ ok: true })) {
   fn.calls = calls;
   return fn;
 }
-const call = (req, fetchImpl, extra = {}) => handle(req, { env: VERCEL_ENV, fetch: fetchImpl, ...extra, platform: { coldStart: { retryMs: 1 }, ...extra.platform } });
+const call = (req, fetchImpl, extra = {}) => handle(req, { env: VERCEL_ENV, fetch: fetchImpl, ...extra, platform: { unavailableRetry: { retryMs: 1 }, ...extra.platform } });
 
 describe('Vercel function: routing', () => {
   it('rebuilds the original /api path and query from the rewrite, dropping __path', () => {
@@ -67,11 +69,11 @@ describe('Vercel function: routing', () => {
   it('the target origin is fixed by API_ORIGIN; only path and query come from the request', async () => {
     const f = recorder();
     await call(new Request(rewritten('/api/jobs?status=open'), { headers: { host: 'evil.example' } }), f);
-    expect(f.calls[0].url).toBe(`https://${RAILWAY_HOST}/api/jobs?status=open`);
+    expect(f.calls[0].url).toBe(`https://${API_HOST}/api/jobs?status=open`);
   });
 
   it('fails closed without API_ORIGIN or with a weak secret', async () => {
-    for (const e of [{}, { API_ORIGIN: VERCEL_ENV.API_ORIGIN }, { ...VERCEL_ENV, PROXY_SHARED_SECRET: 'short' }, { ...VERCEL_ENV, API_ORIGIN: `http://${RAILWAY_HOST}` }]) {
+    for (const e of [{}, { API_ORIGIN: VERCEL_ENV.API_ORIGIN }, { ...VERCEL_ENV, PROXY_SHARED_SECRET: 'short' }, { ...VERCEL_ENV, API_ORIGIN: `http://${API_HOST}` }]) {
       const f = recorder();
       const r = await handle(new Request(rewritten('/api/health')), { env: e, fetch: f });
       expect(r.status).toBe(503);
@@ -133,40 +135,40 @@ describe('Vercel function: headers, cookies, client IP and size', () => {
   });
 
   it('a redirect to the API host is rewritten to this site (Gmail OAuth)', async () => {
-    const f = recorder(() => new Response(null, { status: 302, headers: { location: `https://${RAILWAY_HOST}/settings?gmail=connected` } }));
+    const f = recorder(() => new Response(null, { status: 302, headers: { location: `https://${API_HOST}/settings?gmail=connected` } }));
     const r = await call(new Request(rewritten('/api/gmail/oauth/callback?code=c&state=s')), f);
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe(`${VERCEL}/settings?gmail=connected`);
   });
 });
 
-describe('Vercel function: a backend that sleeps (Railway Free) and timeouts', () => {
+describe('Vercel function: an API container that is restarting, and timeouts', () => {
   const edge502 = () => new Response('<html>Application failed to respond</html>', { status: 502, headers: { 'content-type': 'text/html' } });
 
-  it('a GET that meets the edge while the backend wakes is retried once', async () => {
+  it('a GET that meets Caddy\'s 502 while the container restarts is retried once', async () => {
     const f = recorder((_u, _i, n) => (n === 1 ? edge502() : json({ status: 'ok' })));
     const r = await call(new Request(rewritten('/api/auth/session')), f);
     expect(r.status).toBe(200);
     expect(f.calls).toHaveLength(2);
   });
 
-  it('a connection error on a GET is retried once too; a second failure says the API is starting', async () => {
+  it('a connection error on a GET is retried once too; a second failure says the API is unavailable', async () => {
     const f = recorder(() => {
       throw new TypeError('fetch failed');
     });
     const r = await call(new Request(rewritten('/api/jobs')), f);
     expect(f.calls).toHaveLength(2);
     expect(r.status).toBe(503);
-    expect((await r.json()).error.code).toBe('API_STARTING');
+    expect((await r.json()).error.code).toBe('API_UNAVAILABLE');
   });
 
-  it('a write is never retried: one attempt, then 503 API_STARTING', async () => {
+  it('a write is never retried: one attempt, then 503 API_UNAVAILABLE', async () => {
     for (const reply of [edge502, () => Promise.reject(new TypeError('fetch failed'))]) {
       const f = recorder(reply);
       const r = await call(new Request(rewritten('/api/outreach/1/send'), { method: 'POST', headers: { origin: VERCEL }, body: '{}' }), f);
       expect(f.calls).toHaveLength(1);
       expect(r.status).toBe(503);
-      expect((await r.json()).error.code).toBe('API_STARTING');
+      expect((await r.json()).error.code).toBe('API_UNAVAILABLE');
     }
   });
 
@@ -195,18 +197,18 @@ describe('Vercel function: a backend that sleeps (Railway Free) and timeouts', (
   });
 });
 
-/** Simulated Railway edge: TLS ends here; it forwards to the container with its own Host and X-Forwarded-For. */
-function makeRailway(getPort, state = { asleep: false, log: [] }) {
+/** Simulated Caddy on EC2: TLS ends here; it forwards to the container keeping Host and adding X-Forwarded-For. */
+function makeEc2(getPort, state = { restarting: false, log: [] }) {
   const fn = async (url, init) => {
     const u = new URL(url);
-    if (u.host !== RAILWAY_HOST) throw new Error('only the Railway service URL is reachable');
-    if (state.asleep) {
-      state.asleep = false; // this request wakes it; the edge answers 502 meanwhile
-      return new Response('Application failed to respond', { status: 502, headers: { 'content-type': 'text/html' } });
+    if (u.host !== API_HOST) throw new Error('only the Elastic IP is reachable');
+    if (state.restarting) {
+      state.restarting = false; // back up for the next request; Caddy answers an empty 502 meanwhile
+      return new Response(null, { status: 502 });
     }
     const h = Object.fromEntries(new Headers(init?.headers || {}));
     state.log.push({ path: u.pathname, proxyAuth: h['x-proxy-auth'] === SECRET, clientIp: h['x-proxy-client-ip'] });
-    const headers = { ...h, host: RAILWAY_HOST, 'x-forwarded-for': '100.64.0.2', 'x-forwarded-proto': 'https' };
+    const headers = { ...h, host: API_HOST, 'x-forwarded-for': '52.12.0.9', 'x-forwarded-proto': 'https' };
     const body = init?.body ? Buffer.from(init.body) : undefined;
     if (body) headers['content-length'] = String(body.length);
     return new Promise((resolve, reject) => {
@@ -228,7 +230,7 @@ function makeRailway(getPort, state = { asleep: false, log: [] }) {
 }
 
 /** A minimal browser on the Vercel site: cookie jar, Origin and CSRF token on writes, Vercel's x-real-ip. */
-function makeBrowser(railway, { ip = '198.51.100.20' } = {}) {
+function makeBrowser(ec2, { ip = '198.51.100.20' } = {}) {
   const b = { jar: new Map(), csrf: null };
   b.fetch = async (p, init = {}) => {
     const headers = new Headers(init.headers);
@@ -240,7 +242,7 @@ function makeBrowser(railway, { ip = '198.51.100.20' } = {}) {
       if (b.csrf) headers.set('X-CSRF-Token', b.csrf);
     }
     headers.set('x-real-ip', ip); // set by Vercel's edge
-    const r = await handle(new Request(rewritten(p), { ...init, method, headers }), { env: VERCEL_ENV, fetch: railway, platform: { coldStart: { retryMs: 1 } } });
+    const r = await handle(new Request(rewritten(p), { ...init, method, headers }), { env: VERCEL_ENV, fetch: ec2, platform: { unavailableRetry: { retryMs: 1 } } });
     for (const c of r.headers.getSetCookie()) {
       const [pair, ...attrs] = c.split(';').map((s) => s.trim());
       const i = pair.indexOf('=');
@@ -259,30 +261,30 @@ function makeBrowser(railway, { ip = '198.51.100.20' } = {}) {
   return b;
 }
 
-describe('Browser → Vercel Function → Railway → Express, end to end', () => {
+describe('Browser → Vercel Function → Caddy on EC2 → Express, end to end', () => {
   let server;
   let port;
-  const railway = makeRailway(() => port);
+  const ec2 = makeEc2(() => port);
 
   beforeAll(async () => {
-    server = http.createServer(railwayApp({ loginLimit: { perClient: 3, global: 6 } }));
+    server = http.createServer(ec2App({ loginLimit: { perClient: 3, global: 6 } }));
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     port = server.address().port;
   });
   afterAll(() => new Promise((r) => server.close(r)));
   beforeEach(() => {
-    railway.state.log.length = 0;
+    ec2.state.log.length = 0;
   });
 
   it('signed out: every data endpoint is refused by the backend; the secret is always sent', async () => {
-    const b = makeBrowser(railway);
+    const b = makeBrowser(ec2);
     expect(await (await b.fetch('/api/auth/session')).json()).toEqual({ required: true, authenticated: false });
     for (const p of ['/api/health', '/api/profile/resumes', '/api/gmail/status', '/api/system/ai/health']) expect((await b.fetch(p)).status, p).toBe(401);
-    expect(railway.state.log.every((c) => c.proxyAuth)).toBe(true);
+    expect(ec2.state.log.every((c) => c.proxyAuth)).toBe(true);
   });
 
   it('sign in gives a host-only, HttpOnly, Secure session cookie; writes need the CSRF token', async () => {
-    const b = makeBrowser(railway, { ip: '198.51.100.40' });
+    const b = makeBrowser(ec2, { ip: '198.51.100.40' });
     const r = await b.login();
     expect(r.status).toBe(200);
     const cookie = r.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
@@ -297,15 +299,15 @@ describe('Browser → Vercel Function → Railway → Express, end to end', () =
   });
 
   it("sign-in rate limits are per visitor, keyed by Vercel's client IP", async () => {
-    const a = makeBrowser(railway, { ip: '198.51.100.51' });
+    const a = makeBrowser(ec2, { ip: '198.51.100.51' });
     for (let i = 0; i < 3; i++) expect((await a.login('nope nope nope')).status).toBe(401);
     expect((await a.login()).status).toBe(429);
-    expect(railway.state.log.filter((c) => c.path === '/api/auth/login').every((c) => c.clientIp === '198.51.100.51')).toBe(true);
-    expect((await makeBrowser(railway, { ip: '198.51.100.52' }).login()).status).toBe(200);
+    expect(ec2.state.log.filter((c) => c.path === '/api/auth/login').every((c) => c.clientIp === '198.51.100.51')).toBe(true);
+    expect((await makeBrowser(ec2, { ip: '198.51.100.52' }).login()).status).toBe(200);
   });
 
   it('resumes: a 4 MB upload fits through Vercel and the backend; larger is refused, never truncated', async () => {
-    const b = makeBrowser(railway, { ip: '198.51.100.60' });
+    const b = makeBrowser(ec2, { ip: '198.51.100.60' });
     await b.login();
     const exact = Buffer.alloc(4 * 1024 * 1024, 'Synthetic resume line for size testing.\n');
     const form = new FormData();
@@ -328,28 +330,28 @@ describe('Browser → Vercel Function → Railway → Express, end to end', () =
     fs.rmSync(path.join(env.UPLOAD_PATH, 'resumes'), { recursive: true, force: true });
   });
 
-  it('a sleeping backend: the first GET wakes it and still succeeds; a write while it sleeps fails cleanly without running', async () => {
-    const b = makeBrowser(railway, { ip: '198.51.100.70' });
+  it('a restarting container: a GET still succeeds after one retry; a write fails cleanly without running', async () => {
+    const b = makeBrowser(ec2, { ip: '198.51.100.70' });
     await b.login();
-    railway.state.asleep = true;
+    ec2.state.restarting = true;
     expect((await b.fetch('/api/health')).status).toBe(200);
-    railway.state.asleep = true;
-    const before = railway.state.log.length;
+    ec2.state.restarting = true;
+    const before = ec2.state.log.length;
     const w = await b.post('/api/jobs', { title: 'Synthetic', company: 'Synthetic Co' });
     expect(w.status).toBe(503);
-    expect((await w.json()).error.code).toBe('API_STARTING');
-    expect(railway.state.log.length).toBe(before); // the write never reached the app
+    expect((await w.json()).error.code).toBe('API_UNAVAILABLE');
+    expect(ec2.state.log.length).toBe(before); // the write never reached the app
   });
 });
 
-describe('Gmail OAuth through Vercel and Railway (fake Google)', () => {
+describe('Gmail OAuth through Vercel and EC2 (fake Google)', () => {
   let server;
   let port;
-  const railway = makeRailway(() => port);
+  const ec2 = makeEc2(() => port);
   const google = { calls: [] };
 
   beforeAll(async () => {
-    server = http.createServer(railwayApp());
+    server = http.createServer(ec2App());
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     port = server.address().port;
     const idToken = `x.${Buffer.from(JSON.stringify({ email: 'synthetic@example.test', email_verified: true })).toString('base64url')}.y`;
@@ -368,19 +370,19 @@ describe('Gmail OAuth through Vercel and Railway (fake Google)', () => {
   afterEach(() => __setEmailSendingForTest(null));
 
   it('connect: scopes unchanged, the callback keeps the session and lands on the app; sending stays off', async () => {
-    const b = makeBrowser(railway, { ip: '198.51.100.80' });
+    const b = makeBrowser(ec2, { ip: '198.51.100.80' });
     await b.login();
     const start = await b.post('/api/gmail/oauth/start');
     const authUrl = new URL((await start.json()).url);
     expect(authUrl.searchParams.get('scope')).toBe('openid email https://www.googleapis.com/auth/gmail.send');
     expect(authUrl.searchParams.get('redirect_uri')).toBe(env.GOOGLE_REDIRECT_URI);
-    expect(authUrl.searchParams.get('redirect_uri')).not.toContain('railway.app');
+    expect(authUrl.searchParams.get('redirect_uri')).not.toContain(API_HOST);
     const before = b.jar.get(SESSION_COOKIE);
     const cb = await b.fetch(`/api/gmail/oauth/callback?code=good-code&state=${encodeURIComponent(authUrl.searchParams.get('state'))}`);
     expect(cb.status).toBe(302);
     const loc = new URL(cb.headers.get('location'));
     expect(loc.searchParams.get('gmail')).toBe('connected');
-    expect(loc.host).not.toContain('railway.app');
+    expect(loc.host).not.toContain(API_HOST);
     expect(b.jar.get(SESSION_COOKIE)).toBe(before);
     __setEmailSendingForTest(false);
     const status = await (await b.fetch('/api/gmail/status')).json();

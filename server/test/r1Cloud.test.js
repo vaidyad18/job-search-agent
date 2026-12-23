@@ -1,6 +1,6 @@
 /**
- * R1.3 cloud backend: persistent DATA_DIR, private permissions, restarts, background-task recovery after a stop (Railway
- * Free sleeps when idle), AI turned off (AI_PROVIDER=none), the 4 MB resume limit and the deployment configuration files.
+ * R1.3 data handling for the cloud backend: persistent DATA_DIR, private permissions, restarts, background-task recovery
+ * after a stop (container restart, redeploy or reboot), AI turned off (AI_PROVIDER=none), the 4 MB resume limit and the deployment configuration files.
  * Everything runs on temporary folders with synthetic records; no real data, network, Gmail or AI call.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -154,7 +154,7 @@ describe('R1.3 restart on a persistent DATA_DIR (real server process)', () => {
   }, 60_000);
 });
 
-describe('R1.3 background tasks across a stop (Railway sleep or redeploy)', () => {
+describe('R1.3 background tasks across a stop (container restart, redeploy or reboot)', () => {
   const silent = { info() {}, warn() {}, error() {}, child() { return silent; } };
   const T0 = new Date('2027-01-04T10:00:00.000Z');
 

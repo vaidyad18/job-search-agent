@@ -1,0 +1,82 @@
+# R1.4: the single deployment of the backend on AWS EC2 (Ubuntu LTS, Docker Engine). See docs/DEPLOYMENT.md.
+#
+#   Vercel Function ──HTTPS:443──► caddy (TLS, /api/* only, 5 MB cap) ──► app:8080 (never published) ──► /data (EBS)
+#
+# Run on the instance from this folder:  sudo docker compose up -d --build
+# Both containers restart after a crash, a Docker restart or an instance reboot (restart: unless-stopped; the Docker
+# service is enabled at boot and waits for /data, see docker-requires-data.conf).
+#
+# Host files (outside the repository, root-only, never committed):
+#   /etc/job-agent/backend.env   API settings and secrets (template: backend.env.example)
+#   /etc/job-agent/caddy.env     SITE_ADDRESS only        (template: caddy.env.example)
+#   /data                        the EBS volume (database, WAL, resumes, sessions, backups)
+# The JSA_* variables exist only so tests can point at temporary paths; leave them unset on the instance.
+name: job-agent
+
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: job-agent-api:local
+    restart: unless-stopped
+    env_file:
+      - path: ${JSA_ENV_FILE:-/etc/job-agent/backend.env}
+        format: raw
+    environment:
+      # Fixed here so the env file can't move data off the volume or publish the app on another port.
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
+    volumes:
+      - type: bind
+        source: ${JSA_DATA_DIR:-/data}
+        target: /data
+        bind:
+          # Refuse to start rather than create /data on the root disk if the EBS volume isn't there.
+          create_host_path: false
+    # No `ports:`: the API is reachable only from Caddy, on this Compose network.
+    expose:
+      - "8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    # Only what the entrypoint needs to take ownership of a root-owned volume and drop to the `node` user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2.11
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "443:443"
+    env_file:
+      - path: ${JSA_CADDY_ENV_FILE:-/etc/job-agent/caddy.env}
+        format: raw
+    volumes:
+      - ${JSA_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      # Certificates and ACME account (re-creatable); on the root disk, not on the app's volume.
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  caddy_data:
+  caddy_config:
