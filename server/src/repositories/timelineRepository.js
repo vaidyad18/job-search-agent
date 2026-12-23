@@ -52,13 +52,15 @@ function branches({ contactId, jobId, campaignId }) {
 
   const outreach = `SELECT oe.created_at, ${caseRank('oe.event_type', OUTREACH_EVENT_RANK)}, ${SOURCES.outreach}, oe.id,
       oe.event_type, NULL,
-      CASE WHEN oe.event_type IN ('followup_sent', 'followup_completed') THEN (SELECT f.kind FROM followups f WHERE f.id = json_extract(oe.payload, '$.followup_id')) END,
+      CASE WHEN oe.event_type IN ('followup_sent', 'followup_completed', 'followup_scheduled', 'followup_skipped', 'followup_reopened') THEN (SELECT f.kind FROM followups f WHERE f.id = json_extract(oe.payload, '$.followup_id')) END,
       0,
       o.contact_id, o.job_id, o.id, ${CAMPAIGN_OF_OUTREACH}, o.channel, o.message_type,
       CASE WHEN oe.event_type IN (${inList(OUTREACH_NOTE_TYPES)}) THEN json_extract(oe.payload, '$.note') END
     FROM outreach_events oe JOIN outreach o ON o.id = oe.outreach_id
     WHERE oe.event_type IN (${inList(Object.keys(OUTREACH_EVENT_RANK))})
       AND NOT (oe.event_type = 'followup_sent' AND o.channel = 'email')
+      AND NOT (oe.event_type = 'followup_scheduled' AND COALESCE(json_extract(oe.payload, '$.source'), '') <> 'you')
+      AND NOT (oe.event_type = 'marked_replied' AND COALESCE(json_extract(oe.payload, '$.source'), '') = 'gmail')
       AND NOT (oe.event_type IN ('marked_replied', 'marked_unsuccessful') AND (
         COALESCE(json_extract(oe.payload, '$.source'), '') = 'campaign'
         OR (json_extract(oe.payload, '$.source') IS NULL AND ${CAMPAIGN_MIRROR_EXISTS})))${and(oWhere)}`;
@@ -70,7 +72,14 @@ function branches({ contactId, jobId, campaignId }) {
     FROM campaign_events ce JOIN campaign_contacts cc ON cc.id = ce.campaign_contact_id JOIN campaigns ca ON ca.id = cc.campaign_id
     WHERE ce.event IN (${inList(Object.keys(CAMPAIGN_EVENT_RANK))})${and(cWhere)}`;
 
-  return { sql: `${email}\n UNION ALL\n ${outreach}\n UNION ALL\n ${campaign}`, bindings: [...oBind, ...oBind, ...cBind] };
+  // M8.3: messages reply detection found (never the sender's address, subject or Gmail ids: only kind and status).
+  const replies = `SELECT er.received_at, 70, ${SOURCES.reply}, er.id,
+      er.kind, er.status, NULL, 0,
+      o.contact_id, o.job_id, o.id, ${CAMPAIGN_OF_OUTREACH}, o.channel, o.message_type, NULL
+    FROM email_replies er JOIN outreach o ON o.id = er.outreach_id
+    WHERE er.status IN ('confirmed', 'needs_review')${and(oWhere)}`;
+
+  return { sql: `${email}\n UNION ALL\n ${outreach}\n UNION ALL\n ${campaign}\n UNION ALL\n ${replies}`, bindings: [...oBind, ...oBind, ...cBind, ...oBind] };
 }
 
 export const timelineRepository = {

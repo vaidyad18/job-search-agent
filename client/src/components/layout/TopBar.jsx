@@ -5,6 +5,7 @@ import { PRIMARY_NAV } from './navigation.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { cn } from '../../lib/cn.js';
+import { useFollowupDueCount } from '../../hooks/useFollowupDueCount.js';
 
 const PANEL_ICONS = { profile: UserCircle, settings: Plug };
 
@@ -87,6 +88,7 @@ function SettingsMenu({ onOpenPanel }) {
 }
 
 export default function TopBar({ onOpenPanel }) {
+  const due = useFollowupDueCount();
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/85">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
@@ -111,9 +113,17 @@ export default function TopBar({ onOpenPanel }) {
                 )
               }
             >
-              <Icon className="size-4" />
+              {/* M8.5: room for the badge so it never covers the label beside it */}
+              <span className={cn('relative', to === '/dashboard' && due > 0 && 'sm:mr-2')}>
+                <Icon className="size-4" />
+                {/* M8.2: follow-ups overdue or due today */}
+                {to === '/dashboard' && due > 0 && <span className="absolute -top-1.5 -right-2 flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-4 font-semibold text-white">{due > 99 ? '99+' : due}</span>}
+              </span>
               {/* Icons only on narrow phones (three pills + settings must fit); the label stays for screen readers. */}
-              <span className="max-sm:sr-only">{label}</span>
+              <span className="max-sm:sr-only">
+                {label}
+                {to === '/dashboard' && due > 0 && <span className="sr-only">{` (${due} follow-up${due === 1 ? '' : 's'} due)`}</span>}
+              </span>
             </NavLink>
           ))}
         </nav>

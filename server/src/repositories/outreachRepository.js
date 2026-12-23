@@ -14,7 +14,9 @@ function baseQuery(db) {
       'k.full_name as contact_name',
       'k.designation as contact_designation',
       'k.email as contact_email',
-      'k.linkedin_url as contact_linkedin_url'
+      'k.linkedin_url as contact_linkedin_url',
+      // M8.3: the Gmail thread of the first email sent (null if none, or if its ids are unknown)
+      db.raw("(SELECT e.gmail_thread_id FROM email_messages e WHERE e.outreach_id = o.id AND e.status = 'sent' AND e.gmail_thread_id IS NOT NULL ORDER BY e.id LIMIT 1) AS gmail_thread_id")
     );
 }
 

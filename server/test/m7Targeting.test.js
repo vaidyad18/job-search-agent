@@ -101,6 +101,8 @@ describe('migration', () => {
     expect((await request(app).delete(`/api/jobs/${job.id}`).set('X-Requested-With', 'job-agent')).status).toBe(204);
     expect(await db()('job_people_targets').where({ job_id: job.id })).toEqual([]);
 
+    await db().migrate.down(); // M8.3 (reply tracking)
+    await db().migrate.down(); // M8.2 (follow-up due_at)
     await db().migrate.down(); // M8.1 (outreach timeline indexes)
     await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down();

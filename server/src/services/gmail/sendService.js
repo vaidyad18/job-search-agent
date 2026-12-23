@@ -4,10 +4,11 @@ import { buildMime, gmailSend } from '../../integrations/google.js';
 import { emailRepository } from '../../repositories/gmailRepository.js';
 import { outreachRepository } from '../../repositories/outreachRepository.js';
 import { contactRepository } from '../../repositories/contactRepository.js';
-import { followupRepository, addDays } from '../../repositories/followupRepository.js';
+import { followupRepository } from '../../repositories/followupRepository.js';
 import { settingsService } from '../settings/settingsService.js';
 import { emailEligibility } from '../contacts/contactService.js';
 import { completeFollowup, OPEN_FOLLOWUP_STATUSES } from '../followups/followupRecording.js';
+import { resolveDue } from '../followups/schedule.js';
 import { AppError, badRequest, conflict, notFound } from '../../utils/errors.js';
 import { logger } from '../../config/logger.js';
 import { emailSendingEnabled } from './sendingSwitch.js';
@@ -78,10 +79,11 @@ export async function sendTrackedEmail({ outreach, followupId = null, subject, b
 
 /** The initial email of an outreach was sent: status, "sent" event (at most one per outreach) and the first follow-up. */
 async function recordInitialSent(outreachId, gmail, followupIntervalDays, trx) {
-  const due = addDays(followupIntervalDays);
-  await outreachRepository.update(outreachId, { status: 'sent', sent_at: trx.fn.now(), next_followup_at: due }, trx);
+  // M8.2: the first follow-up is a reminder due `followup_interval_days` after the send, at the same time of day.
+  const due = resolveDue({ fallbackDays: followupIntervalDays });
+  await outreachRepository.update(outreachId, { status: 'sent', sent_at: trx.fn.now(), next_followup_at: due.due_date }, trx);
   await outreachRepository.addEvent(outreachId, 'sent', gmail, trx);
-  await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId, trx), due_date: due, status: 'pending' }, trx);
+  await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId, trx), ...due, status: 'pending' }, trx);
 }
 
 export const sendService = {

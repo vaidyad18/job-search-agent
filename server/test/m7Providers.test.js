@@ -90,6 +90,8 @@ describe('migration', () => {
     expect(await db().schema.hasTable('provider_reservations')).toBe(true);
     await db()('provider_usage').insert({ provider: 'tavily', month: '2026-12', updated_at: 'x' });
     await expect(db()('provider_usage').insert({ provider: 'tavily', month: '2026-12', updated_at: 'x' })).rejects.toThrow(/UNIQUE/);
+    await db().migrate.down(); // M8.3 (reply tracking)
+    await db().migrate.down(); // M8.2 (follow-up due_at)
     await db().migrate.down(); // M8.1 (outreach timeline indexes)
     await db().migrate.down(); // M7.5 (contact scoring)
     await db().migrate.down(); // M7.4

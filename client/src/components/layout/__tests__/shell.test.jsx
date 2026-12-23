@@ -91,7 +91,7 @@ describe('Dashboard page', () => {
     const overview = html.slice(html.indexOf('Overview'), html.indexOf('aria-label="Activity"'));
     expect(text(overview)).not.toMatch(/\d/);
     expect((overview.match(/animate-pulse/g) || []).length).toBe(5);
-    expect(DASHBOARD_SECTIONS.map((s) => s.label)).toEqual(['Jobs', 'Email outreach', 'Follow-ups', 'Replies']);
+    expect(DASHBOARD_SECTIONS.map((s) => s.label)).toEqual(['Jobs', 'Email outreach', 'Follow-ups', 'Replies', 'Performance']);
     for (const s of DASHBOARD_SECTIONS) expect(html).toContain(`>${s.label}</button>`);
     expect(sectionOrDefault('nope')).toBe('jobs');
     expect(sectionOrDefault('replies')).toBe('replies');

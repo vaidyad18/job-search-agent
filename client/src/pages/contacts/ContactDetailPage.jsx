@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Check, ExternalLink, MailCheck, MailSearch, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader.jsx';
 import { AsyncBoundary, Badge, Button, Card, CardHeader } from '../../components/ui/index.jsx';
@@ -9,6 +9,8 @@ import { VerificationBadge, ReviewBadge, EmailBadge } from '../../components/sha
 import { MeasureDetails, RelevanceDetails } from '../../components/contacts/Measures.jsx';
 import { PossibleDuplicates } from '../../components/contacts/DuplicateReview.jsx';
 import InteractionTimeline from '../../components/contacts/InteractionTimeline.jsx';
+import ContactFollowups from '../../components/followups/ContactFollowups.jsx';
+import ContactReplies from '../../components/replies/ContactReplies.jsx';
 import { useAcknowledgement } from '../../components/contacts/AcknowledgeDialog.jsx';
 import { SELECTION, reviewOne } from '../../lib/peopleReview.js';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -32,6 +34,12 @@ export default function ContactDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const state = useAsync(() => contactsApi.get(contactId), [contactId]);
+  // M8.2: links such as a follow-up's "History" open this page at the outreach history.
+  const { hash } = useLocation();
+  const loaded = !!state.data;
+  useEffect(() => {
+    if (loaded && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [loaded, hash]);
   const [editing, setEditing] = useState(false);
   const [providerAction, setProviderAction] = useState(null); // 'find_email' | 'verify_email'
   // Shown only when an email provider has its key and your consent (M7.3).
@@ -228,6 +236,12 @@ export default function ContactDetailPage() {
             </div>
           </div>
           <div className="mt-6">
+            <ContactReplies contactId={c.id} />
+          </div>
+          <div className="mt-6">
+            <ContactFollowups contactId={c.id} rejected={c.review_status === 'rejected'} />
+          </div>
+          <div id="outreach-history" className="mt-6 scroll-mt-20">
             <InteractionTimeline contactId={c.id} />
           </div>
           {ack.dialog}

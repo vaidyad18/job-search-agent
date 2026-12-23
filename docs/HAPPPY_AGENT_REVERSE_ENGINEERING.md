@@ -1112,8 +1112,170 @@ All of these use synthetic data, an in-memory database and a fake Gmail.
 - Rank orders entries in the same second by logical stage, not by wall-clock order across tables.
 - The timeline shows what the app recorded. It does not read Gmail, so a reply is shown only once you record it.
 
+### M8.2 Follow-up scheduling and reminders (implemented 2026-12-22)
+Follow-ups now have an exact due time, and the app shows reminders for them. Reminders are in-app only. Nothing is ever sent because a follow-up is due: you still open it, write or generate it, approve it, and send it after confirming.
+
+**Data model** (migration `20261224000020_followup_due_at.js`):
+- `followups.due_at` is a UTC timestamp, stored like every other time (`YYYY-MM-DD HH:MM:SS`), with an index on `(status, due_at)`.
+- Existing rows are backfilled to 09:00 server time on their `due_date`.
+- `due_date` is kept and written alongside `due_at`, as the day in your time zone, so older queries and `outreach.next_followup_at` still work.
+- Rolling back drops the column and the index and keeps every record.
+
+**Times and time zones** (`server/src/services/followups/schedule.js`):
+- The browser sends its IANA time zone (`tz`) and ISO times with an offset.
+- The server works out "today" in that zone with a DST-safe conversion. An unknown or missing zone falls back to the server's zone.
+- Times you choose must be in the future (a minute of leeway) and at most 5 years ahead.
+- A date-only value means 09:00 local time on that day; a date before today is refused.
+- Automatic scheduling (after a send) is due `followup_interval_days` later, at the same time of day.
+
+**Sections:**
+- **Overdue:** open (pending, drafted, approved), due before now.
+- **Today:** open, due between now and the end of your local day.
+- **Upcoming:** open, due later.
+- **Completed:** sent or completed.
+- **Skipped.**
+- Open sections are ordered oldest first; done sections newest first. Paging is by keyset on `(time, id)`.
+- Follow-ups for contacts you rejected are left out of the open sections, the counts, the badge and the dashboard count. The contact's own card still lists them, marked.
+
+**Rules:**
+- One open follow-up per thread. Scheduling again returns the open one unchanged.
+- Reschedule and snooze move the same record. Setting the same time again changes nothing and writes no event.
+- Complete, skip, reschedule and snooze need an open follow-up; on a completed or skipped one they are refused with 409. "Reopen" is the only way back.
+- Reopen works only for completed or skipped follow-ups, never sent ones. The conversation must still be sent or waiting for a reply, the contact not rejected, and no other follow-up open. A reopened follow-up is `pending`, or `drafted` if it has text, so it needs approving again.
+- A follow-up you skipped ends the campaign's automatic follow-ups for that thread. You can still schedule one yourself.
+- Deleting a contact removes their outreach and follow-ups (foreign-key cascade). A contact with sent emails can't be deleted, only rejected.
+
+**Timeline (keeps M8.1's ownership and de-duplication):**
+- Shown at rank 60: `followup_scheduled` only when you scheduled it (`payload.source = 'you'`), `followup_skipped` and `followup_reopened`.
+- Automatic scheduling (`source = 'app'`, or no source before M8.2), `followup_rescheduled` and `followup_snoozed` are recorded but not shown.
+- Skip reasons are never shown.
+
+**API (sign-in, CSRF on writes, zod, the global rate limit):**
+- `GET /api/followups?section=overdue|today|upcoming|completed|skipped|open&tz&contact_id&job_id&channel&cursor&limit` returns `{ section, items, next_cursor }`. Items have listed fields only: no subject, body, address, skip reason or Gmail ids. Without `section`, the older list is unchanged.
+- `GET /api/followups/summary?tz&contact_id&job_id` returns `{ overdue, today, upcoming, completed, skipped, due }`.
+- `PATCH /api/followups/:id` takes `{ due_at, tz }` (or the older `due_date`).
+- `POST /api/followups/:id/snooze` takes `{ days: 1–30 }` or `{ until }`.
+- `POST /api/followups/:id/reopen` takes `{ due_at? }`.
+- `POST /api/outreach/:id/followups` takes `{ due_at, tz }`.
+- `GET /api/dashboard/summary` accepts `tz` for its "follow-ups due" count.
+
+**Client:**
+- The Follow-ups page (`/followups`, filters in the URL) and the dashboard's Follow-ups tab share `FollowupBoard`. It has five sections with counts and these actions: Open (the existing editor), Complete, Snooze (1 day, 3 days, 1 week), Reschedule, Skip, Reopen, History (the contact's outreach history) and Job.
+- `ScheduleDialog` takes a local date and time and blocks past times.
+- The contact page has a Follow-ups card: the next one, the others, Schedule, and a link to all of them.
+- The Dashboard pill in the top bar shows a badge with the number overdue or due today.
+- The badge and the lists refresh when the app opens, when you return to the window, and after any follow-up change. There is no polling, background job, browser notification, email or push.
+
+**Tests:**
+- `server/test/m8Followups.test.js` (23): time-zone conversion across UTC−8, UTC and +5:30 and a DST change; validation; automatic and manual scheduling; sections by time zone with a pinned clock; done sections; row fields and excluded sensitive data; filters and paging; the dashboard count; reschedule, snooze, complete, skip and reopen, including repeats; the campaign stopping after a skip; rejected and deleted contacts; no Gmail call from anything here; sign-in and CSRF; and the migration.
+- `client/src/components/followups/__tests__/followups.test.jsx` (13).
+- Updated: `followups.test.js` and `campaign.test.js` now set past due times in the database, because the API refuses them. The suites that roll back by count have one more step.
+
+**Known limitations:**
+- Due status is worked out when you look. Nothing happens at the due time itself.
+- Times you pick are converted to UTC by your browser, so a time that doesn't exist on a DST change day is adjusted by the browser. The server converts local times itself only for 09:00 (date-only values) and for day boundaries. If a boundary falls in a skipped hour, it uses the hour before.
+- Times are to the minute in the UI and to the second in the database.
+
+### M8.3 Reply tracking and response management (implemented 2026-12-23)
+Two parts. **Phase A** works with the default send-only Gmail permission. **Phase B** adds optional reply detection through `gmail.metadata`, requested only after an explicit **Enable reply detection** click and an explanation. Nothing in M8.3 sends, drafts, calls the AI or schedules anything because of a reply; detection can only stop a send.
+
+**Phase A (manual replies):**
+- `POST /api/outreach/:id/status` accepts `replied_at` (ISO with offset) with `status: 'replied'`. A time more than a minute in the future (`REPLY_IN_FUTURE`) or more than a day before the send (`REPLY_BEFORE_SEND`) is refused; on another status it is a 400.
+- A reply (yours, the campaign's or detected) closes open follow-ups with `status = 'skipped'` and `skip_reason = 'reply'`. API rows expose `closed_by_reply` (the reason itself is never returned) and the UI shows **Closed by reply**. Reopening is still refused while the conversation is replied. Not interested / unsuccessful still close them without a reason.
+- Outreach and dashboard rows carry the first sent email's `gmail_thread_id` for **Open in Gmail** (client-side link, hex ids only).
+- UI: **Record reply** dialog (day + note), reply badges on follow-up rows, the dashboard Replies tab, the message page and a new contact-page **Replies** card; Settings and the Replies tab state when detection is off.
+
+**OAuth:** `GMAIL_SCOPES` is unchanged (`openid email gmail.send`). `POST /api/gmail/oauth/start` with `{ enable_replies: true }` (strict body) is the only request that adds `gmail.metadata`. Granted scopes are stored filtered to the known ones; `GET /api/gmail/status` adds `can_read_replies`. Declining keeps a send-only connection.
+
+**Data model** (migration `20261225000021_reply_tracking.js`):
+- `email_replies`: `outreach_id` (cascade), `gmail_message_id` (unique), `gmail_thread_id`, `from_email` (lower-cased), `received_at` (from `internalDate`), `kind` (reply / other_sender / auto_reply / bounce), `status` (confirmed / needs_review / dismissed), `match_reason`, `reviewed_at`. No subject, snippet, body or other header.
+- `gmail_sync_runs`: trigger (manual / on_open / pre_send), status (running / ok / partial / failed), counts, safe `error_code`. A partial unique index allows one `running` row; the last 50 runs are kept.
+- `outreach.reply_checked_at`.
+- Rollback drops all three and keeps every earlier record (tested twice with data present). Suites that roll back by count have one more step.
+
+**Gmail client** (`integrations/google.js`, `gmailThreadMetadata`): `GET users/me/threads/{id}?format=metadata` with six `metadataHeaders` and a field mask. Errors map to codes only: 401 `GMAIL_RECONNECT_REQUIRED`, 403 `READ_SCOPE_MISSING` (or `GMAIL_RATE_LIMITED` for a rate-limit reason), 404 thread skipped, 429 `GMAIL_RATE_LIMITED`, 5xx / network `GMAIL_UNAVAILABLE`, other `GMAIL_READ_FAILED`. Gmail's message text never leaves the function.
+
+**Matching** (`services/replies/replyMatching.js`, pure):
+- Excluded: our own message ids, `SENT` / `DRAFT` labels, messages from the connected account, messages more than 5 minutes before the first send.
+- Bounce: from `mailer-daemon` / `postmaster`, or `multipart/report`. Automatic: `Auto-Submitted` other than `no`, `X-Autoreply`, `X-Autorespond`, `Precedence` auto_reply / bulk / junk / list. Both go to review.
+- Confirmed only for a non-automatic message whose `From` address equals the contact's email exactly (case-insensitive) in a thread linked to one conversation. Everything else (other sender, no address, shared thread) is `needs_review`.
+
+**Sync** (`services/replies/replySyncService.js`):
+- Threads: sent emails with a thread id from the last 90 days whose conversation is sent / no response, or replied in the last 30 days; oldest-checked first; at most 200.
+- One run at a time (409 `SYNC_RUNNING`; a run older than 10 minutes is marked `INTERRUPTED`), a 60-second manual cooldown (429 `SYNC_COOLDOWN`), on-open skipped when the last success is under 15 minutes old, and `POST /api/replies/sync` has its own rate limit (6/min, 60/h).
+- Each thread is recorded in one transaction. A Gmail message id is inserted once; a message already stored is never reclassified, so your decisions stand. A new confirmed reply on a sent / no-response conversation sets `replied`, `replied_at = received_at`, closes open follow-ups by reply, writes a `marked_replied` event with `{ source: 'gmail', reply_id }` and refreshes `next_followup_at`. Statuses you set (replied, unsuccessful) are never changed. Campaign rows follow through the existing sync on view.
+- A partial run (stopped by an error after some threads) keeps what it recorded.
+
+**Pre-send check:** before an email follow-up is reserved, when detection is on and the thread id is known, the thread is checked and recorded. A newly confirmed reply → 409 `REPLY_DETECTED` (the follow-up closes by reply); a message awaiting review that arrived after your last email → 409 `REPLY_NEEDS_REVIEW`. Nothing is reserved or sent. A revoked connection (401) stops the send; other read errors let the send go ahead as before M8.3 (fail-open, recorded as a failed `pre_send` run). The M8.1 atomic send recording, idempotency and daily limits are unchanged.
+
+**Timeline source 4** (`email_replies`, rank 70, id prefix `reply-`): confirmed → **Reply received**; needs_review → "Automatic reply received / Delivery failure reported / Message from someone else in the thread / Possible reply: needs your review"; dismissed rows are hidden. The detection mirror event (`marked_replied` with `source = 'gmail'`) is hidden, so a detected reply appears once; a reply you recorded yourself is a different fact and is shown too. The cursor's source range is now 1–4. No address, subject or Gmail id is shown.
+
+**API (sign-in, CSRF on writes, zod):**
+- `GET /api/replies/sync-status` → `{ available, reason, last_run, last_success_at, pending_review }`.
+- `POST /api/replies/sync` `{ trigger: 'manual' | 'on_open' }` → `{ ran, reason? , run? }`.
+- `GET /api/replies?status&contact_id&outreach_id&cursor&limit` (default: needs_review and confirmed). Items: listed fields only, no Gmail message id.
+- `POST /api/replies/:id/confirm` (from review or dismissed; repeat-safe) and `POST /api/replies/:id/dismiss` (from review; repeat-safe; a confirmed reply → 409 `REPLY_CONFIRMED`).
+
+**Client:** `ReplyDetectionPanel` (status, last check, error text, Check for replies, Enable reply detection), `EnableReplyDetectionDialog` (what is read / never read, then Continue to Google), `ReplyReviewList`, `ContactReplies`, `RecordReplyDialog`, the `useReplyDetection` hook (on-open check once per mount, no polling), and the follow-up editor refreshing after a pre-send 409.
+
+**Tests:** `server/test/m8Replies.test.js` (53, fake Google with metadata fixtures, no live Gmail) and `client/src/components/replies/__tests__/replies.test.jsx` (14).
+
+**Known limitations:**
+- Gmail's web URL for a thread (`#all/<threadId>`) is not a documented API; Open in Gmail is best effort.
+- A reply sent from a different address than the one on file (a personal address, an alias) is held for review, never confirmed automatically.
+- Detection runs only when you look (or before a follow-up send); a reply is not noticed while the app is closed.
+- If Gmail can't be read just before a follow-up send (other than a revoked connection), the send goes ahead as it did before M8.3.
+- `gmail.metadata` is a restricted scope: fine in Testing mode for your own account, where refresh tokens expire after 7 days.
+
 
 ---
+
+### M8.4 Campaign analytics and performance (implemented 2026-12-23)
+Read-only figures from stored records. No table, view, migration or materialised summary was added: everything is computed per request.
+
+**Code:** `repositories/analyticsRepository.js` (SELECTs only: ids, statuses, timestamps, flags; never names, addresses, subjects, bodies, notes or Gmail ids), `services/analytics/analyticsService.js` (every definition, as pure functions), `routes/analytics.js` mounted at `/api/analytics` (GET only, behind sign-in). Analytics never calls `campaignService.view()` / `sync()` (they write), the send path or Gmail. `campaign_contacts.state` is used only for `not_interested`, which only you set.
+
+**Endpoints** (all take `from`, `to` as local `YYYY-MM-DD`, inclusive, and `tz`; an unknown zone is a 400, no zone means the server's; strict query schemas):
+- `GET /overview?job_id`: campaigns, totals, funnel, email, linkedin, followups, outcomes, data_notes. `job_id` narrows to that job's campaign contacts.
+- `GET /trends?interval=day|week|month&job_id`: buckets of first_emails, followup_emails, replies and followups_done. Defaults to the last 30 days, 12 weeks or 12 months. At most 366 days, 260 weeks or 120 months (400 `TOO_MANY_BUCKETS`). Weeks start on Monday. Days are your local days (DST-safe through `zonedToUtc`).
+- `GET /campaigns?sort=started_at|enrolled|emails_sent|replied|reply_rate&dir&cursor&limit≤100`: one row per campaign, keyset-paged on (sort value, id). Hidden rates sort last.
+
+**Definitions:**
+- **Sent email:** `email_messages.status = 'sent'`, dated by `sent_at`. First email = no `followup_id`; follow-up email = has one. Drafts and approvals are never "sent".
+- **Failed attempts:** `failed` rows (retries count each). **Not delivered:** email conversations with a failed attempt and no sent email. **Needs your check:** `sending` rows (outcome unknown), never sent or failed.
+- **Confirmed reply (per conversation, never per message):** status `replied`, or `unsuccessful` with `replied_at` set and no `marked_no_response` event after the last `marked_replied` event (decision 3: replied → unsuccessful still counts, replied → no response is a correction). `email_replies` awaiting review or dismissed never count. **Detected** = first `marked_replied` event has `source: 'gmail'`; otherwise **recorded by you**.
+- **Reply rate:** replied ÷ email conversations whose first sent email is in the range. `null` and `reply_rate_hidden` when that base is under 5 (decision 4). The same minimum applies to the follow-up completion rate.
+- **Time to first reply:** median and mean of `replied_at` − first `sent_at`, clamped at 0 (a reply day you pick can precede the send by up to a day). A reply you recorded without a day is dated when you marked it: counted in `approximate_n`.
+- **Totals → confirmed replies:** replied conversations (any channel) with `replied_at` in the range.
+- **Funnel:** campaign contacts enrolled in the range, people currently rejected left out and counted (`rejected_excluded`). Stages: Enrolled → **Approved now (current state)** → Email sent (the campaign contact's email conversation has a sent row) → Confirmed reply. LinkedIn is reported apart.
+- **Approval history:** none is stored. Ordinary approvals are not audited and contacts have no approval time. The send guard has required `review_status = 'approved'` at send time since Gmail sending was added, but a person can be moved back to pending later. So stage 2 is the current state, and `nested` is true only when no emailed person is currently unapproved (`exceptions.sent_not_currently_approved`). `replied_without_sent_email` reports conversations marked replied with no sent email (manual marks).
+- **Follow-ups:** scheduled by `created_at`; sent / completed / skipped by you / closed by a reply by `completed_at` in the range; open and overdue are current figures without rejected people (as in M8.2). Completion rate = (sent + completed) ÷ (sent + completed + skipped by you). A snoozed or rescheduled follow-up is one row, so one follow-up.
+- **Outcomes:** `not_interested` (campaign state), and applications currently at interviewing or offer for jobs with a campaign, with `attribution: 'unavailable'` (decision 2). They are not a funnel stage.
+- **Campaign counts:** draft and active only; paused and completed are not tracked (decision 1). `duration_days` = `started_at` to the latest sent email or reply.
+
+**Performance:** each endpoint loads minimal rows with five queries and aggregates in JS. The first send time is computed from the email rows (a correlated MIN per conversation was O(n²) on SQLite). Trend bucketing converts one bucket start per bucket and binary-searches records. Test: 5,000 conversations, 20,000 emails, 50 campaigns, all three endpoints under 100 ms here (budget 1 s).
+
+**Client:** Dashboard tab **Performance** (`components/analytics/PerformanceSection.jsx`), `CampaignTable.jsx`, SVG/CSS charts in `charts.jsx` (no chart library: decision 8; categorical slots 1–2 of the validated reference palette, separate light and dark steps, legend for two series, hover and focus readout, **Show as table**), and `CampaignPerformanceStrip.jsx` on started campaign pages (`overview?job_id`, all time; it renders nothing until it loads, so the page never waits). Range presets are computed in your browser's zone and sent with `tz`. The existing dashboard summary keeps its server-local behaviour (decision 7).
+
+**Tests:** `server/test/m8Analytics.test.js` (28): definitions, retries, duplicates, decision 3, rate minimum, time to reply, funnel and its not-nested case, job scope, campaign statuses, outcomes, empty data, follow-ups, UTC / Asia/Kolkata / America/Los_Angeles DST, Monday weeks, months, validation, sorting and paging, sign-in, field allowlists, read-only (table snapshot before and after, no Google request, `view()` never called), records from the real send path, and the large dataset. Client: `components/analytics/__tests__/analytics.test.jsx` (10) plus the dashboard and shell tests updated for the fifth tab.
+
+**Known limits:** no approval history (above); campaign attribution of applications is unavailable; `cc.state` other than not_interested is not used because it is synced lazily; LinkedIn replies are only your own marks; deleting a contact cascades its outreach, so its history leaves the figures.
+
+### M8.5 End-to-end validation, reliability and documentation (2026-12-23)
+A validation milestone: no new feature.
+
+**End-to-end journeys** (`server/test/m8EndToEnd.test.js`, HTTP API only, fake Google that refuses any host it doesn't model):
+- **A:** contact review, a campaign, an edited draft, approval, a confirmed send recorded atomically, on the timeline, in campaign stats and analytics.
+- **B:** follow-up scheduled on send, snooze, reschedule, complete, skip, reopen. Never duplicated. The campaign's sequence adds follow-up #2 only after #1 is done. Counts agree across the Follow-ups summary and analytics.
+- **C:** exact-match reply, ambiguous and automatic messages held for review, confirm and dismiss, repeated checks with no duplicates, campaign states, the timeline and analytics.
+- **D:** concurrent sends (one Gmail call), an unknown outcome blocks every resend path, a recording failure after Gmail confirmed is never resent, replies or review items stop a follow-up, missing read permission keeps the pre-M8.3 behaviour, a revoked connection stops the send.
+- **E:** analytics over records the journeys wrote: global vs campaign scope, failed and unknown sends, time zones, sorting and paging, no record change, no Google request.
+
+**Fix:** Knex put a failed query's SQL with its bound values into the error message, so an unexpected database error could write an address, a name or message text into the server log through the 500 handler. `compileSqlOnError: false` (knexfile) keeps `?` placeholders instead. Regression test included; it fails without the fix.
+
+**Documented:** backups and restore (copy all `app.db*` files together), migrations on start, the `migrate:rollback` hazard (it undoes the whole last batch, usually every table), token key loss, the optional `gmail.metadata` scope in DEPLOYMENT, and an M8 summary in SETUP section 14.
+
+**Rollback checks:** the three M8 migrations, rolled back one at a time on a populated database and re-applied, keep every record.
 
 ## 7. Risks, assumptions and open questions
 

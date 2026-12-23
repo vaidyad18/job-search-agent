@@ -6,12 +6,14 @@ import { useAsync } from '../../hooks/useAsync.js';
 import { gmailApi } from '../../api/gmail.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { formatDate } from '../../lib/format.js';
+import EnableReplyDetectionDialog from '../replies/EnableReplyDetectionDialog.jsx';
 
 export default function GmailCard() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const state = useAsync(() => gmailApi.status(), []);
   const [busy, setBusy] = useState(false);
+  const [enabling, setEnabling] = useState(false);
 
   useEffect(() => {
     const g = params.get('gmail');
@@ -48,7 +50,7 @@ export default function GmailCard() {
 
   return (
     <Card>
-      <CardHeader title="Gmail" description="Send approved emails from your own Gmail account. Permission requested: send email only (no inbox access)." action={<Mail className="size-4 text-zinc-400" />} />
+      <CardHeader title="Gmail" description="Send approved emails from your own Gmail account. Permission: send email. Optional: reply detection (message metadata, never message text)." action={<Mail className="size-4 text-zinc-400" />} />
       <div className="p-5 text-sm">
         <AsyncBoundary state={state}>
           {(s) =>
@@ -67,6 +69,18 @@ export default function GmailCard() {
                   <div className="mt-0.5 text-xs text-zinc-500">
                     Since {formatDate(s.connected_at)} · {s.sent_today}/{s.daily_limit} emails sent today
                   </div>
+                  <div className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+                    {s.can_read_replies ? (
+                      'Reply detection: on (message metadata of the threads you sent; never message text).'
+                    ) : (
+                      <>
+                        Reply detection: off (send-only permission).{' '}
+                        <button type="button" onClick={() => setEnabling(true)} className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+                          Enable reply detection
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 <Button variant="secondary" onClick={disconnect}>
                   Disconnect
@@ -83,6 +97,7 @@ export default function GmailCard() {
           }
         </AsyncBoundary>
       </div>
+      <EnableReplyDetectionDialog open={enabling} onClose={() => setEnabling(false)} />
     </Card>
   );
 }

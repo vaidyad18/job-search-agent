@@ -121,6 +121,12 @@ What you get:
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.
 - To back up, stop the server and copy the `server/data` folder.
 - To start fresh, stop the server and delete `server/data/app.db*`. Migrations recreate it on the next start.
+- **Restore:** stop the server and put the copied `server/data` folder back. Copy all `app.db*` files together (SQLite
+  keeps recent writes in `app.db-wal`).
+- **Migrations** run automatically when the server starts. Back up before updating. `npm run migrate:rollback` rolls
+  back the whole last batch, which on most installs is every table: restore a backup instead.
+- **Gmail tokens** are encrypted with `TOKEN_ENCRYPTION_KEY`. If you lose or change the key, your data is intact but
+  Gmail must be connected again.
 
 ## 8. Tests
 ```powershell
@@ -192,6 +198,88 @@ Pages hold 25 entries by default and at most 100. See the reverse-engineering do
 npm test --workspace server -- m8
 ```
 This runs the M8 server suites with an in-memory database and a fake Gmail. No email is sent.
+
+## 11. Follow-up reminders (M8.2)
+**Follow-ups** (`/followups`, also the Follow-ups tab on the Dashboard) lists who to follow up with, and when. It has five sections: **Overdue**, **Today**, **Upcoming**, **Completed** and **Skipped**. The red badge on the Dashboard pill counts the ones overdue or due today.
+
+- **Times:** you pick a date and time in your own time zone. The app stores them in UTC.
+- **After a send:** sending a message schedules its first follow-up automatically, `followup_interval_days` later (Settings).
+- **Actions:**
+  - **Complete:** you followed up some other way.
+  - **Snooze:** 1 day, 3 days or a week.
+  - **Reschedule.**
+  - **Skip:** stops the campaign's automatic follow-ups for that conversation.
+  - **Reopen:** for a completed or skipped follow-up; it needs approving again.
+  - **Open:** write, approve and send, after you confirm.
+- **Contact page:** shows that person's next follow-up and has a **Schedule** button.
+- **Reminders stay in the app:** they appear when you open it or come back to it. No email, browser or push notifications, and no background job.
+- **Nothing is sent automatically** when a follow-up becomes due.
+- **Rejected contacts:** their follow-ups are left out of the reminders.
+
+```bash
+npm test --workspace server -- m8Followups
+```
+
+## 12. Replies (M8.3)
+- **Record a reply yourself:** on the dashboard's Replies tab, the contact page's Replies card or the message page, click **Record reply**, pick the day it arrived and add an optional note. The conversation becomes "replied" and its open follow-ups show **Closed by reply**.
+- **Open in Gmail** appears for emails the app sent (it opens the thread in Gmail's web app).
+- **Reply detection is optional and off by default.** Gmail is connected with send-only permission, so the app says "Automatic reply detection is off". To turn it on, click **Enable reply detection** and read the explanation first. It needs the extra `gmail.metadata` permission (headers and labels only, never message text). See [GMAIL_SETUP.md](GMAIL_SETUP.md#optional-reply-detection-m83).
+- With it on: **Check for replies**, an automatic check when you open the dashboard or a contact (if the last one is over 15 minutes old), and **Needs your review** for messages the app can't be sure about. Nothing is ever sent because of a reply.
+
+```bash
+npm test --workspace server -- m8Replies
+```
+Fake Gmail and an in-memory database: no Gmail call is made.
+
+## 13. Campaign performance (M8.4)
+- **Dashboard → Performance** shows campaign, email, reply and follow-up figures for the last 30 days, 90 days, 12 months or all time, in your browser's time zone (weeks start on Monday). Each chart has **Show as table**.
+- Each started campaign's page shows a **Performance (all time)** strip for that campaign.
+- Everything is computed from what the app recorded, on each request. Opening these pages sends nothing, schedules nothing, never checks Gmail and changes no record.
+- **Not shown, because Gmail sending can't observe them:** opens, clicks and delivery. Paused and completed campaigns are not tracked either.
+- A reply counts **once per person**. Messages awaiting your review and dismissed messages never count. Reply rates appear once 5 or more people have been emailed.
+- "Approved now" in the funnel is each person's **current** review state: the app keeps no approval history.
+
+```bash
+npm test --workspace server -- m8Analytics
+```
+Synthetic records in an in-memory database, including a 5,000-conversation performance check.
+
+## 14. M8 at a glance (outreach, follow-ups, replies, performance)
+
+**What it does**
+- **Outreach history (M8.1):** every email attempt, message change and campaign step on one timeline per contact, job
+  and campaign. Each fact is shown once, from the record that owns it.
+- **Follow-ups (M8.2):** reminders, never automatic sends. At most one open follow-up per conversation.
+- **Replies (M8.3):** record a reply yourself, or optionally let the app detect replies from the contact's exact
+  address in the thread it sent. Anything uncertain waits for your review.
+- **Performance (M8.4):** read-only figures from what the app recorded.
+
+**Sending safeguards**
+- Nothing is sent without your approval and a confirmation of the exact recipient.
+- Sending is off unless `EMAIL_SENDING=enabled`.
+- Each email has an idempotency key, so a double click or a retry can't send it twice. A Gmail-confirmed send can
+  never be sent again.
+- If the connection drops mid-send, the email is marked "outcome unknown" and never retried by itself: you decide.
+- Before a follow-up email is sent (with reply detection on), the thread is checked. A new reply, or one awaiting your
+  review, stops the send.
+
+**Time zones**
+- Times are stored in UTC.
+- Follow-up times and the Performance tab use your browser's time zone, or the server's if it can't tell.
+- The dashboard's date filters use the server's local day.
+- Weeks start on Monday.
+
+**Not supported**
+- Opens, clicks, delivery confirmation.
+- Automatic replies or automatic outreach.
+- Reading message text: the optional permission reads headers and labels only.
+- Paused or completed campaign states.
+- LinkedIn reply detection: LinkedIn replies are the ones you mark.
+
+```bash
+npm test --workspace server -- m8EndToEnd
+```
+End-to-end journeys across M8.1–M8.4 with a fake Gmail and an in-memory database.
 
 ## Troubleshooting
 

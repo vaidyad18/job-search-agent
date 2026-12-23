@@ -1,5 +1,5 @@
 import { getDb } from '../../db/connection.js';
-import { followupRepository, addDays } from '../../repositories/followupRepository.js';
+import { followupRepository } from '../../repositories/followupRepository.js';
 import { outreachRepository } from '../../repositories/outreachRepository.js';
 import { emailRepository } from '../../repositories/gmailRepository.js';
 import { jobRepository } from '../../repositories/jobRepository.js';
@@ -8,6 +8,9 @@ import { profileService } from '../profile/profileService.js';
 import { settingsService } from '../settings/settingsService.js';
 import { sendTrackedEmail } from '../gmail/sendService.js';
 import { syncNextDue, completeFollowup, OPEN_FOLLOWUP_STATUSES } from './followupRecording.js';
+import { resolveDue, dayBounds, fromDbTime } from './schedule.js';
+import { replySyncService } from '../replies/replySyncService.js';
+import { encodeCursor } from '../../schemas/timeline.js';
 import { generateStructured, aiConsentSatisfied } from '../../ai/index.js';
 import { OUTREACH_SYSTEM, buildFacts, outreachOutput } from '../../ai/prompts/outreach.js';
 import { checkClaims } from '../outreach/guardrail.js';
@@ -51,19 +54,119 @@ export const followupService = {
     return f;
   },
 
-  /** Schedule a follow-up manually (e.g. another one after the first). */
-  async schedule(outreachId, { due_date, kind = 'followup' } = {}) {
+  /**
+   * Schedule a follow-up (a reminder; nothing is sent). One open follow-up per thread: if one is open, it is returned
+   * unchanged. `source` records who scheduled it: 'you' (your own action, shown in the outreach history) or 'app'
+   * (automatic, e.g. a campaign's next step, not shown). Your own scheduling must be in the future and needs an
+   * approved or pending contact.
+   */
+  async schedule(outreachId, { due_date, due_at, tz, kind = 'followup', source = 'app' } = {}) {
     const o = await outreachRepository.findById(outreachId);
     if (!o) throw notFound('Outreach');
     if (!['sent', 'no_response'].includes(o.status)) throw badRequest('Follow-ups can be scheduled only after the first message was sent');
+    if (source === 'you') {
+      const contact = await contactRepository.findById(o.contact_id);
+      if (contact?.review_status === 'rejected') throw conflict('You rejected this contact. Restore them before scheduling a follow-up.', { code: 'CONTACT_REJECTED' });
+    }
     const { followup_interval_days } = await settingsService.get();
     // Never stack follow-ups: one open follow-up per thread at a time.
     const open = (await followupRepository.forOutreach(outreachId)).find((f) => OPEN.includes(f.status));
     if (open) return this.get(open.id);
-    const id = await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId), due_date: due_date || addDays(followup_interval_days), status: 'pending', kind });
-    await syncNextDue(outreachId);
-    await outreachRepository.addEvent(outreachId, 'followup_scheduled', { followup_id: id, due_date });
+    const due = resolveDue({ dueAt: due_at, dueDate: due_date, tz, fallbackDays: followup_interval_days, requireFuture: source === 'you' });
+    const id = await getDb().transaction(async (trx) => {
+      const newId = await followupRepository.create({ outreach_id: outreachId, sequence_no: await followupRepository.nextSequence(outreachId, trx), ...due, status: 'pending', kind }, trx);
+      await syncNextDue(outreachId, trx);
+      await outreachRepository.addEvent(outreachId, 'followup_scheduled', { followup_id: newId, due_at: due.due_at, source }, trx);
+      return newId;
+    });
     return this.get(id);
+  },
+
+  /** Move an open follow-up to a new time (one record; no new follow-up). The same time again changes nothing. */
+  async reschedule(id, { due_at, due_date, tz }, { event = 'followup_rescheduled', requireFuture = true } = {}) {
+    const f = await this.assertOpen(id);
+    const due = resolveDue({ dueAt: due_at, dueDate: due_date, tz, requireFuture });
+    if (due.due_at === f.due_at) return this.get(id);
+    await getDb().transaction(async (trx) => {
+      await followupRepository.update(id, due, trx);
+      await syncNextDue(f.outreach_id, trx);
+      await outreachRepository.addEvent(f.outreach_id, event, { followup_id: id, from: f.due_at, to: due.due_at }, trx);
+    });
+    return this.get(id);
+  },
+
+  /** Remind me later: from now, or from its due time if that is later. `days` (1–30) or `until` (a time). */
+  async snooze(id, { days, until, tz }) {
+    const f = await this.assertOpen(id);
+    if (until) return this.reschedule(id, { due_at: until, tz }, { event: 'followup_snoozed' });
+    const base = Math.max(Date.now(), fromDbTime(f.due_at)?.getTime() ?? 0);
+    return this.reschedule(id, { due_at: new Date(base + days * 86_400_000), tz }, { event: 'followup_snoozed' });
+  },
+
+  /**
+   * Reopen a completed or skipped follow-up (never a sent one). Only while the conversation is still waiting for a
+   * reply, the contact isn't rejected, and no other follow-up is open for the thread. It needs approving again before
+   * anything can be sent.
+   */
+  async reopen(id, { due_at, tz } = {}) {
+    const f = parse(await followupRepository.findById(id));
+    if (!f) throw notFound('Follow-up');
+    if (OPEN.includes(f.status)) throw conflict('This follow-up is already open', { code: 'ALREADY_OPEN' });
+    if (f.status === 'sent') throw conflict('A sent follow-up can’t be reopened. Schedule a new one instead.', { code: 'FOLLOWUP_SENT' });
+    if (!['sent', 'no_response'].includes(f.outreach_status)) throw conflict(`The conversation is "${f.outreach_status.replace(/_/g, ' ')}", so there is nothing to follow up`, { code: 'OUTREACH_CLOSED' });
+    const contact = await contactRepository.findById(f.contact_id);
+    if (contact?.review_status === 'rejected') throw conflict('You rejected this contact. Restore them first.', { code: 'CONTACT_REJECTED' });
+    if ((await followupRepository.forOutreach(f.outreach_id)).some((x) => x.id !== id && OPEN.includes(x.status))) {
+      throw conflict('Another follow-up is already open for this conversation', { code: 'FOLLOWUP_OPEN' });
+    }
+    const due = due_at ? resolveDue({ dueAt: due_at, tz, requireFuture: true }) : {};
+    await getDb().transaction(async (trx) => {
+      await followupRepository.update(id, { status: f.body?.trim() ? 'drafted' : 'pending', completed_at: null, skip_reason: null, ...due }, trx);
+      await syncNextDue(f.outreach_id, trx);
+      await outreachRepository.addEvent(f.outreach_id, 'followup_reopened', { followup_id: id, from_status: f.status }, trx);
+    });
+    return this.get(id);
+  },
+
+  /** One page of a section (overdue | today | upcoming | completed | skipped | open), newest-relevant first. */
+  async section({ section, tz, contact_id, job_id, channel, cursor, limit }) {
+    const bounds = dayBounds(tz);
+    const after = cursor ? { k: cursor.t, i: cursor.i } : null;
+    const rows = await followupRepository.section({ section, bounds, contactId: contact_id, jobId: job_id, channel, after, limit: limit + 1 });
+    const more = rows.length > limit;
+    const shown = more ? rows.slice(0, limit) : rows;
+    const last = shown.at(-1);
+    const open = ['overdue', 'today', 'upcoming', 'open'].includes(section);
+    const iso = (t) => (t ? `${String(t).replace(' ', 'T')}Z` : null);
+    return {
+      section,
+      items: shown.map((r) => ({
+        id: r.id,
+        outreach_id: r.outreach_id,
+        contact_id: r.contact_id,
+        contact_name: r.contact_name,
+        contact_rejected: r.contact_review_status === 'rejected',
+        company: r.company_name,
+        job: { id: r.job_id, title: r.job_title },
+        channel: r.channel,
+        kind: r.kind,
+        sequence_no: r.sequence_no,
+        status: r.status,
+        outreach_status: r.outreach_status,
+        due_at: iso(r.due_at),
+        overdue: open && r.due_at < bounds.now,
+        completed_at: iso(r.completed_at),
+        last_interaction_at: iso(r.last_interaction_at),
+        // M8.3: closed because the person replied (not a reason you typed: that is never returned)
+        closed_by_reply: r.status === 'skipped' && r.skip_reason === 'reply',
+        replied_at: iso(r.replied_at),
+      })),
+      next_cursor: more && last ? encodeCursor({ t: open ? last.due_at : last.done_at, r: 0, s: 1, i: last.id }) : null,
+    };
+  },
+
+  async summary({ tz, contact_id, job_id } = {}) {
+    return followupRepository.sectionCounts({ bounds: dayBounds(tz), contactId: contact_id, jobId: job_id });
   },
 
   /** AI draft of the follow-up, using the original message as context. Never sent automatically. */
@@ -96,14 +199,13 @@ PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
     return this.get(id);
   },
 
-  async edit(id, { subject, body, due_date }) {
+  async edit(id, { subject, body, due_date, due_at, tz }) {
     const f = await this.assertOpen(id);
     const patch = {};
     if (body !== undefined) Object.assign(patch, { body, status: 'drafted' });
     if (subject !== undefined && f.channel === 'email') patch.subject = subject;
-    if (due_date) patch.due_date = due_date;
-    await followupRepository.update(id, patch);
-    if (due_date) await syncNextDue(f.outreach_id);
+    if (Object.keys(patch).length) await followupRepository.update(id, patch);
+    if (due_at || due_date) return this.reschedule(id, { due_at, due_date, tz });
     return this.get(id);
   },
 
@@ -131,6 +233,9 @@ PREVIOUS MESSAGE:\n"""${(lastSent?.body || o.body || '').slice(0, 2000)}"""`;
     if (!confirm_to || confirm_to.toLowerCase() !== String(f.contact_email).toLowerCase()) throw badRequest('Send confirmation does not match the recipient', { code: 'CONFIRMATION_MISMATCH' });
     const o = await outreachRepository.findById(f.outreach_id);
     const first = await emailRepository.lastSentForOutreach(o.id);
+    // M8.3: with reply detection on, check the thread first. A new reply (or a message awaiting your review) stops this
+    // send with 409 before anything is reserved or sent; a confirmed reply also closes the follow-up.
+    await replySyncService.preSendCheck(o.id, first?.gmail_thread_id);
     // M8.1: the follow-up is completed in the same transaction that records its email as sent.
     await sendTrackedEmail({
       outreach: o,
