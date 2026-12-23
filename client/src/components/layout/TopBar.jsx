@@ -113,7 +113,8 @@ export default function TopBar({ onOpenPanel }) {
                 )
               }
             >
-              <span className="relative">
+              {/* M8.5: room for the badge so it never covers the label beside it */}
+              <span className={cn('relative', to === '/dashboard' && due > 0 && 'sm:mr-2')}>
                 <Icon className="size-4" />
                 {/* M8.2: follow-ups overdue or due today */}
                 {to === '/dashboard' && due > 0 && <span className="absolute -top-1.5 -right-2 flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-4 font-semibold text-white">{due > 99 ? '99+' : due}</span>}

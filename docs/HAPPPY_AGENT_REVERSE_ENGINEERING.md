@@ -1261,6 +1261,22 @@ Read-only figures from stored records. No table, view, migration or materialised
 
 **Known limits:** no approval history (above); campaign attribution of applications is unavailable; `cc.state` other than not_interested is not used because it is synced lazily; LinkedIn replies are only your own marks; deleting a contact cascades its outreach, so its history leaves the figures.
 
+### M8.5 End-to-end validation, reliability and documentation (2026-12-23)
+A validation milestone: no new feature.
+
+**End-to-end journeys** (`server/test/m8EndToEnd.test.js`, HTTP API only, fake Google that refuses any host it doesn't model):
+- **A:** contact review, a campaign, an edited draft, approval, a confirmed send recorded atomically, on the timeline, in campaign stats and analytics.
+- **B:** follow-up scheduled on send, snooze, reschedule, complete, skip, reopen. Never duplicated. The campaign's sequence adds follow-up #2 only after #1 is done. Counts agree across the Follow-ups summary and analytics.
+- **C:** exact-match reply, ambiguous and automatic messages held for review, confirm and dismiss, repeated checks with no duplicates, campaign states, the timeline and analytics.
+- **D:** concurrent sends (one Gmail call), an unknown outcome blocks every resend path, a recording failure after Gmail confirmed is never resent, replies or review items stop a follow-up, missing read permission keeps the pre-M8.3 behaviour, a revoked connection stops the send.
+- **E:** analytics over records the journeys wrote: global vs campaign scope, failed and unknown sends, time zones, sorting and paging, no record change, no Google request.
+
+**Fix:** Knex put a failed query's SQL with its bound values into the error message, so an unexpected database error could write an address, a name or message text into the server log through the 500 handler. `compileSqlOnError: false` (knexfile) keeps `?` placeholders instead. Regression test included; it fails without the fix.
+
+**Documented:** backups and restore (copy all `app.db*` files together), migrations on start, the `migrate:rollback` hazard (it undoes the whole last batch, usually every table), token key loss, the optional `gmail.metadata` scope in DEPLOYMENT, and an M8 summary in SETUP section 14.
+
+**Rollback checks:** the three M8 migrations, rolled back one at a time on a populated database and re-applied, keep every record.
+
 ## 7. Risks, assumptions and open questions
 
 ### Risks

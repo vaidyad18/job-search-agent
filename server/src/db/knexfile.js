@@ -11,6 +11,9 @@ export function buildKnexConfig(filename = env.DATABASE_PATH) {
     client: 'better-sqlite3',
     connection: { filename },
     useNullAsDefault: true,
+    // M8.5: an error's message keeps the SQL with `?` placeholders, never the bound values (addresses, names, message
+    // text), so an unexpected database error can't write personal data into the server log.
+    compileSqlOnError: false,
     pool: {
       // A single connection: SQLite serialises writes anyway, and :memory: DBs are per-connection.
       min: 1,

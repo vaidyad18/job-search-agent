@@ -121,6 +121,12 @@ What you get:
 - All data is in `server/data/app.db` (SQLite), and uploaded resumes are in `server/data/uploads/`.
 - To back up, stop the server and copy the `server/data` folder.
 - To start fresh, stop the server and delete `server/data/app.db*`. Migrations recreate it on the next start.
+- **Restore:** stop the server and put the copied `server/data` folder back. Copy all `app.db*` files together (SQLite
+  keeps recent writes in `app.db-wal`).
+- **Migrations** run automatically when the server starts. Back up before updating. `npm run migrate:rollback` rolls
+  back the whole last batch, which on most installs is every table: restore a backup instead.
+- **Gmail tokens** are encrypted with `TOKEN_ENCRYPTION_KEY`. If you lose or change the key, your data is intact but
+  Gmail must be connected again.
 
 ## 8. Tests
 ```powershell
@@ -237,6 +243,43 @@ Fake Gmail and an in-memory database: no Gmail call is made.
 npm test --workspace server -- m8Analytics
 ```
 Synthetic records in an in-memory database, including a 5,000-conversation performance check.
+
+## 14. M8 at a glance (outreach, follow-ups, replies, performance)
+
+**What it does**
+- **Outreach history (M8.1):** every email attempt, message change and campaign step on one timeline per contact, job
+  and campaign. Each fact is shown once, from the record that owns it.
+- **Follow-ups (M8.2):** reminders, never automatic sends. At most one open follow-up per conversation.
+- **Replies (M8.3):** record a reply yourself, or optionally let the app detect replies from the contact's exact
+  address in the thread it sent. Anything uncertain waits for your review.
+- **Performance (M8.4):** read-only figures from what the app recorded.
+
+**Sending safeguards**
+- Nothing is sent without your approval and a confirmation of the exact recipient.
+- Sending is off unless `EMAIL_SENDING=enabled`.
+- Each email has an idempotency key, so a double click or a retry can't send it twice. A Gmail-confirmed send can
+  never be sent again.
+- If the connection drops mid-send, the email is marked "outcome unknown" and never retried by itself: you decide.
+- Before a follow-up email is sent (with reply detection on), the thread is checked. A new reply, or one awaiting your
+  review, stops the send.
+
+**Time zones**
+- Times are stored in UTC.
+- Follow-up times and the Performance tab use your browser's time zone, or the server's if it can't tell.
+- The dashboard's date filters use the server's local day.
+- Weeks start on Monday.
+
+**Not supported**
+- Opens, clicks, delivery confirmation.
+- Automatic replies or automatic outreach.
+- Reading message text: the optional permission reads headers and labels only.
+- Paused or completed campaign states.
+- LinkedIn reply detection: LinkedIn replies are the ones you mark.
+
+```bash
+npm test --workspace server -- m8EndToEnd
+```
+End-to-end journeys across M8.1–M8.4 with a fake Gmail and an in-memory database.
 
 ## Troubleshooting
 

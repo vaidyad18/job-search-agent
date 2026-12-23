@@ -214,7 +214,9 @@ The tunnel URL never appears in the OAuth flow, so it never has to be registered
   `CLIENT_ORIGIN/settings?gmail=connected`.
 - A callback without a valid session connects nothing: you are sent back to the app with "You were signed out. Sign in,
   then connect Gmail again." The code is never exchanged.
-- Scopes are unchanged: `openid email gmail.send`. Stored tokens stay encrypted with `TOKEN_ENCRYPTION_KEY`.
+- Default scopes: `openid email gmail.send`. Reply detection (M8.3) adds `gmail.metadata` only when you click
+  **Enable reply detection**; it uses the same callback, so nothing else changes here. Stored tokens stay encrypted with
+  `TOKEN_ENCRYPTION_KEY`.
 
 In Google Cloud Console → APIs & Services → Credentials → your OAuth client (Web application), add the **Authorized
 redirect URI** `https://<project>.pages.dev/api/gmail/oauth/callback` once. Keep the `localhost` one for local
@@ -256,6 +258,17 @@ tokens after about 7 days: reconnect Gmail when that happens.
 | Backend exits at start | Read its message: missing/weak/malformed setting, or `SESSION_SECRET` equal to `PROXY_SHARED_SECRET`. |
 | `cloudflared` won't start a Quick Tunnel | A `config.yml` in `%USERPROFILE%\.cloudflared\` may interfere; move it aside while using a Quick Tunnel. |
 | `524` after ~100 s | Cloudflare's limit for one response. Draft in smaller batches; long people searches may hit it. |
+
+## A10a. Updating the app (backups and migrations)
+
+1. Stop the backend and **copy `server/data`** (database and resumes) somewhere safe. This copy is your recovery point.
+2. Pull the new version and run `npm ci` from the repo root.
+3. Start the backend. It applies new database migrations by itself on start (`Batch N: …` in the log).
+4. If something is wrong, stop the backend and put the copied `server/data` back. That is the supported way back.
+
+Do not use `npm run migrate:rollback --workspace server` as an undo: it rolls back the whole **last batch**, and on an
+install whose tables were all created on the first start that batch is every table, so it deletes all your data.
+Restoring the copy is always safe.
 
 ## A11. Security limitations of this free setup
 
