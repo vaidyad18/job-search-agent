@@ -1,0 +1,62 @@
+# R1.4: HTTPS for the API on EC2. Caddy obtains and renews a Let's Encrypt certificate for the instance's Elastic IP
+# (IP-address certificates are short-lived, about 6 days; Caddy renews them automatically) and forwards only /api/* to
+# the API container. SITE_ADDRESS comes from /etc/job-agent/caddy.env: the Elastic IP, or a hostname if you later use one.
+# No access log: request lines can carry OAuth codes. No admin endpoint. No plain HTTP listener is published.
+{
+	admin off
+	# Error logs (e.g. "app unreachable") would otherwise include request headers (X-Proxy-Auth, CSRF token) and the
+	# URI (OAuth codes). Drop them; keep method, status and the error itself.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				request>tls delete
+			}
+		}
+	}
+	auto_https disable_redirects
+	# Clients connecting to an IP address send no SNI; serve the site's certificate to them.
+	default_sni {$SITE_ADDRESS}
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 60s
+			write 90s
+			idle 2m
+		}
+	}
+}
+
+{$SITE_ADDRESS}:443 {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	header -Server
+	# Above the app's 4 MB resume limit and Vercel's 4.5 MB request limit; anything larger never reaches the app.
+	request_body {
+		max_size 5MB
+	}
+	handle /api/* {
+		reverse_proxy app:8080 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 65s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+# Any other Host (or a name the certificate doesn't cover) is refused here; the app never sees it.
+:443 {
+	header -Server
+	respond 404
+}

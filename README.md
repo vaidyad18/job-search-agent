@@ -79,14 +79,15 @@ For finding and reviewing people at a company (search provider and budget, Hunte
 **Known limitation:** without a search provider, discovery relies on company-owned pages and GitHub, which rarely list engineers at large companies. With one, expect several current engineers and managers per company. Their professional emails are usually *not* public, so many contacts will be LinkedIn-only unless you confirm an email yourself.
 
 ## Deployment
-Local use needs nothing more than the Quick start. To use the app from other devices, docs/DEPLOYMENT.md has two free
-setups (no payment card):
-- **Laptop backend:** Cloudflare Pages + Cloudflare Tunnel (Parts A and B). Ollama stays available; the app is online
-  while the laptop is on.
-- **Cloud backend (R1.3):** Vercel Hobby + Railway Free with a persistent volume (Part C). Online with the laptop off,
-  but AI is off (`AI_PROVIDER=none`), the free backend sleeps when idle, and background jobs run only while it is awake.
+Local use needs nothing more than the Quick start. The one online deployment (docs/DEPLOYMENT.md, R1.4) is:
+- the frontend on **Vercel Hobby**, with a same-origin API proxy;
+- the backend container on **AWS EC2** behind Caddy (HTTPS);
+- SQLite, resumes and sessions on an **EBS volume** at `/data`.
 
-Neither is deployed by the repository; each lists the manual provider steps. Resume uploads are limited to 4 MB.
+AI is off there (`AI_PROVIDER=none`), Gmail starts unconnected and email sending stays disabled. AWS resources cost
+money once Free Tier credits or hours run out (about $12–13 a month; see the cost section). The repository prepares
+the deployment, and the guide lists every manual AWS and Vercel step. Resume uploads are limited to 4 MB. The earlier
+laptop + Cloudflare setup is kept for reference in docs/DEPLOYMENT_LAPTOP.md.
 
 ## Security model
 - The API binds to `127.0.0.1` (`0.0.0.0` only inside the cloud container, behind the host allowlist and proxy secret).

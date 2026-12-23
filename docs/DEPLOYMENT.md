@@ -1,493 +1,431 @@
-# Deploying (₹0)
+# Deploying: AWS EC2 + Vercel (one environment)
 
-Two free ways to put the app online. Both keep the same protections: one password sign-in, a server-side proxy
-credential, host and origin checks, CSRF tokens and rate limits. Email sending stays off unless you set
-`EMAIL_SENDING=enabled`.
+The app has **one** deployment, which is also its long-term home. There is no separate staging environment: you check
+the new deployment with a few synthetic records, remove them, then import your real data into the same place (sections
+12 to 14).
 
-- **Parts A and B: laptop backend.** Frontend on Cloudflare Pages, backend (Express, SQLite, resumes, Ollama) on your
-  Windows laptop through a Cloudflare Tunnel. Works only while the laptop is on. Local AI (Ollama) available.
-- **Part C: cloud backend (R1.3).** Frontend on Vercel Hobby, backend in a container on Railway Free with a persistent
-  volume. Works with the laptop off. **No AI** (`AI_PROVIDER=none`): Ollama stays on your computer.
-
-The rest of this section and Parts A and B describe the laptop setup.
-
-| | Part A: Quick Tunnel + password (current) | Part B: named tunnel (future, optional) |
-| --- | --- | --- |
-| Needs a domain on Cloudflare | No | Yes |
-| Tunnel URL | random `*.trycloudflare.com`, **new on every start** | fixed `api.<domain>` |
-| Who may use the app | your password (backend session) | your password, optionally plus Cloudflare Access |
-| Pages → backend credential | shared secret (`PROXY_SHARED_SECRET`) | shared secret and/or an Access service token |
-| Uptime | best effort, for testing | production |
-
-Placeholders: `<project>` (your Pages project name, so the site is `https://<project>.pages.dev`).
-Never commit secrets; `.env` is git-ignored. Never paste a password, hash or secret into a chat, issue, screenshot or doc.
-
----
-
-# Part A: Quick Tunnel + password sign-in
+Status: **prepared in the repository (R1.4), not created yet.** Every AWS and Vercel step below is manual, and you do it
+yourself. Local development is unchanged ([SETUP.md](SETUP.md)).
 
 ```
-Browser ──► https://<project>.pages.dev            (Pages: static app — shows the login screen)
-              └─ /api/*  → Pages Function
-                   • state-changing requests must come from this site (Origin check)
-                   • forwards an allowlist of headers + ONLY the app's session cookie
-                   • adds X-Proxy-Auth: <shared secret>   (never sent to the browser)
-                        └─► https://<random>.trycloudflare.com   (public URL, no Cloudflare login)
-                              └─► cloudflared ──► http://127.0.0.1:4000  Express
-                                    1. exact Host (ALLOWED_HOSTS)          → else 403
-                                    2. X-Proxy-Auth = shared secret        → else 401 PROXY_AUTH_REQUIRED/DENIED
-                                    3. X-Requested-With + Origin = CLIENT_ORIGIN on writes → else 403 CSRF_REJECTED
-                                    4. /api/auth/* (session check, login, logout) — login rate-limited
-                                    5. every other /api route: valid session  → else 401 AUTH_REQUIRED
-                                                    writes: session CSRF token → else 403 CSRF_REJECTED
-                                          └─► SQLite, resumes, Ollama (127.0.0.1:11434, never tunnelled)
+Browser ──► https://<project>.vercel.app                      Vercel Hobby: the static app
+              └─ /api/*  → Vercel Function api/proxy.js       same-origin proxy (session cookie only, Origin check,
+                   │                                            4.5 MB cap, adds X-Proxy-Auth server-side)
+                   └──HTTPS──► https://<elastic-ip>:443       AWS EC2, Ubuntu LTS, Docker Engine
+                                 caddy  (container)            Let's Encrypt IP certificate, /api/* only, 5 MB cap,
+                                   │                           any other path or Host → 404
+                                   └──► app:8080 (container)   never published on the host
+                                          host check → X-Proxy-Auth → CSRF → session (password sign-in)
+                                          └──► /data          EBS volume: app.db (+ WAL), uploads/resumes,
+                                                               sessions.json, backups/
 ```
 
-The login screen is only the front door. **The backend refuses every data request without a valid session**, so
-calling the API directly (through Pages or straight at the tunnel URL) gets nothing without the password.
-
-### How the sign-in works
-
-- **Password:** only an scrypt hash (Node's built-in crypto, N = 2^17, r = 8, p = 1, random 16-byte salt) is stored, in
-  the laptop's `.env` as `APP_PASSWORD_HASH`. Checked in constant time. The password itself is stored nowhere.
-- **Session:** after a correct password the server creates a random 32-byte session id and sets it as a cookie signed
-  with `SESSION_SECRET` (HMAC-SHA256). The server keeps only a SHA-256 of the id in `server/data/sessions.json` (mode
-  600, git-ignored), so sessions survive a backend restart. Every sign-in issues a new id (rotation); the old one stops
-  working.
-- **Cookie:** `__Host-jsa_session`, `HttpOnly` (JavaScript can't read it), `Secure`, `SameSite=Lax`, `Path=/`, no
-  `Domain` — so it belongs to `<project>.pages.dev` only. Lifetime `SESSION_TTL_HOURS` (default 168 = 7 days).
-- **CSRF:** writes need the `X-Requested-With` header, an `Origin` equal to `CLIENT_ORIGIN`, and a per-session CSRF
-  token (sent by the app in `X-CSRF-Token`). Sign-in itself needs the header and the exact Origin, so another site can't
-  sign your browser in or out.
-- **Rate limit:** 5 failed sign-ins per visitor IP per 15 minutes (the IP Cloudflare reports to the Pages Function), plus
-  a global limit of 30 failures per 15 minutes. Errors are always just "Incorrect password".
-- **Sign-out** deletes the session on the server and clears the cookie. Changing `APP_PASSWORD_HASH` or
-  `SESSION_SECRET` signs out every session.
-
-## A1. Prepare the laptop (Windows)
-
-1. Back up `server/data/` (the SQLite database `app.db` and `uploads/resumes/`).
-2. Pull the branch and install: `git pull`, then `npm ci` in the repo root. `npm test` should pass.
-3. Ollama: `ollama pull qwen2.5:3b`. Ollama must listen on `127.0.0.1` only: do **not** set `OLLAMA_HOST=0.0.0.0`.
-   Check with `netstat -ano | findstr 11434`: the address must be `127.0.0.1:11434`.
-4. Install `cloudflared` (no Cloudflare account login is needed for a Quick Tunnel).
-
-## A2. Generate the credentials (on the laptop, once)
-
-Run these in the repo root. Nothing is sent anywhere and nothing is written to disk; copy what they print.
-
-1. **Password hash** — you type the password twice; it is hidden and never printed:
-
-   ```bash
-   npm run auth:hash-password -w server
-   ```
-
-   It prints one line, `APP_PASSWORD_HASH=scrypt:17:8:1:…`. Use a long passphrase (at least 12 characters; 4+ random
-   words is good). Store the password itself in your password manager.
-
-2. **Session secret** and **proxy secret** — run this twice, once for each (they must be different):
-
-   ```bash
-   npm run auth:secret -w server
-   ```
-
-Where each value goes:
-
-| Value | Laptop `.env` | Pages secret |
-| --- | --- | --- |
-| `APP_PASSWORD_HASH` | yes | **no** |
-| `SESSION_SECRET` | yes | **no** |
-| `PROXY_SHARED_SECRET` | yes | yes (same value) |
-
-Pages never needs the password hash or the session secret.
-
-## A3. Pages project
-
-1. Workers & Pages → Create → Pages → connect the Git repository and branch.
-2. Build settings:
-   - Framework preset: None
-   - **Root directory: `/`** (the repo root — the `functions/` folder must be inside it)
-   - **Build command:** `npm ci && npm run build`
-   - **Build output directory:** `client/dist`
-3. Variables (Settings → Variables and Secrets; Production, and Preview only if you use previews):
-   - `NODE_VERSION` = `22` (anything ≥ 20.12) — plain text
-   - `API_ORIGIN` = the current tunnel URL, e.g. `https://random-words.trycloudflare.com` (https, no path) — plain text
-   - `PROXY_SHARED_SECRET` = the proxy secret from A2 — **type: Secret** (encrypted, not shown again)
-   - Leave `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` **unset**.
-4. If a value is missing or malformed, every `/api` request answers `503 PROXY_NOT_CONFIGURED` (fail closed).
-
-A variable change only applies to **new deployments**: after editing one, redeploy
-(Deployments → latest → ⋯ → Retry deployment).
-
-Use the production URL `https://<project>.pages.dev`. Preview URLs (`https://<hash>.<project>.pages.dev`) are refused for
-sign-in and writes, because their Origin is not `CLIENT_ORIGIN`.
-
-## A4. Laptop `.env` (repo root)
-
-Edit your existing `.env`; do not replace it. Keep `TOKEN_ENCRYPTION_KEY` unchanged, otherwise saved Gmail tokens
-become unreadable.
-
-```
-NODE_ENV=production
-HOST=127.0.0.1
-PORT=4000
-CLIENT_ORIGIN=https://<project>.pages.dev
-ALLOWED_HOSTS=<random-words>.trycloudflare.com
-PROXY_SHARED_SECRET=<proxy secret from A2>
-APP_PASSWORD_HASH=<the line printed in A2>
-SESSION_SECRET=<session secret from A2>
-SESSION_TTL_HOURS=168
-EMAIL_SENDING=disabled
-GOOGLE_REDIRECT_URI=https://<project>.pages.dev/api/gmail/oauth/callback
-GOOGLE_CLIENT_ID=…
-GOOGLE_CLIENT_SECRET=…
-TOKEN_ENCRYPTION_KEY=…   (unchanged)
-AI_PROVIDER=ollama
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen2.5:3b
-```
-
-- `CLIENT_ORIGIN` must be exactly the Pages URL (https, no trailing slash): sign-in and every write are checked against it.
-- `ALLOWED_HOSTS` is the bare tunnel hostname: no `https://`, no port, no wildcard. It must match exactly.
-- Leave `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` **empty**.
-- `EMAIL_SENDING=disabled` (also the default whenever it is unset, in every environment): Gmail can be connected and drafts approved, but
-  every send stops with `503 EMAIL_SENDING_DISABLED` before Gmail is called; nothing is recorded as sent and the
-  outreach stays approved. Set `enabled` only when you decide to send real email from the deployment.
-- The server **refuses to start** with `NODE_ENV=production` (or with `ALLOWED_HOSTS` set) unless the password hash, the
-  session secret and the proxy secret are all present and strong. Its error message names the setting, never the value.
-  In production there is no localhost bypass.
-
-**Local development is unchanged:** without `NODE_ENV=production`, `ALLOWED_HOSTS`, `PROXY_SHARED_SECRET`,
-`APP_PASSWORD_HASH` and `SESSION_SECRET`, the app runs at `http://localhost:5173` with no sign-in, local-only, and
-refuses anything arriving through Cloudflare. (Setting only `APP_PASSWORD_HASH` + `SESSION_SECRET` locally turns on the
-login screen locally too.) Keep a separate copy of `.env` for each mode if you switch often.
-
-## A5. Start (every time)
-
-The tunnel URL changes on every `cloudflared` start, so the order matters:
-
-1. Start the tunnel to port 4000 **only**:
-
-   ```bash
-   cloudflared tunnel --url http://127.0.0.1:4000
-   ```
-
-   Copy the `https://<random-words>.trycloudflare.com` URL it prints. Never run a tunnel to 11434 or any other port.
-2. Put that hostname into the laptop `.env` as `ALLOWED_HOSTS`, then start (or restart) the backend:
-
-   ```bash
-   npm start -w server
-   ```
-
-3. In Pages, set `API_ORIGIN` to the URL and redeploy.
-
-### When the tunnel URL changes
-
-Only two things change: **`ALLOWED_HOSTS` + backend restart**, and **`API_ORIGIN` + Pages redeploy**. The password,
-the secrets, `CLIENT_ORIGIN`, Google OAuth and your sign-in stay the same (sessions survive the backend restart).
-Restarting only the backend, not `cloudflared`, keeps the URL.
-
-Disable sleep while you want the site reachable. If `cloudflared` stops, the URL is gone and you repeat A5.
-
-## A6. Sign in and out
-
-- Open `https://<project>.pages.dev`. You see the login screen. Enter the password. You stay signed in across page
-  reloads until the session expires (`SESSION_TTL_HOURS`) or you sign out.
-- **Sign out:** Settings menu (gear, top right) → **Sign out**. The session is deleted on the server and the cookie is
-  cleared.
-- When a session expires, the next action brings back the login screen ("Your session ended…"). The page URL is kept,
-  so you continue where you were after signing in.
-
-## A7. Rotating credentials
-
-- **Change the password:** run `npm run auth:hash-password -w server`, replace `APP_PASSWORD_HASH` in `.env`, restart the
-  backend. Every existing session is signed out.
-- **Rotate the session secret:** run `npm run auth:secret -w server`, replace `SESSION_SECRET`, restart. Every existing
-  session is signed out. Do this if you think a cookie or the secret leaked.
-- **Rotate the proxy secret:** generate a new one, put it in **both** the laptop `.env` and the Pages secret
-  `PROXY_SHARED_SECRET`, restart the backend and redeploy Pages. Until both match, the site answers
-  `502 PROXY_AUTH_REJECTED`.
-- **Sign out everywhere without changing anything:** stop the backend, delete `server/data/sessions.json`, start again.
-
-## A8. Gmail OAuth with a temporary tunnel URL
-
-The tunnel URL never appears in the OAuth flow, so it never has to be registered with Google:
-
-- The browser always talks to `https://<project>.pages.dev`. "Connect Gmail" sends you to Google with
-  `redirect_uri` = `GOOGLE_REDIRECT_URI` = `https://<project>.pages.dev/api/gmail/oauth/callback`, a stable URL.
-- Google sends your browser back there with a normal top-level navigation, so the browser includes the session cookie
-  (`SameSite=Lax` allows exactly this). The Function forwards the callback through the tunnel with the secret; the
-  backend checks your session, then the OAuth `state` (single-use, 10 minutes, PKCE), then redirects to
-  `CLIENT_ORIGIN/settings?gmail=connected`.
-- A callback without a valid session connects nothing: you are sent back to the app with "You were signed out. Sign in,
-  then connect Gmail again." The code is never exchanged.
-- Default scopes: `openid email gmail.send`. Reply detection (M8.3) adds `gmail.metadata` only when you click
-  **Enable reply detection**; it uses the same callback, so nothing else changes here. Stored tokens stay encrypted with
-  `TOKEN_ENCRYPTION_KEY`.
-
-In Google Cloud Console → APIs & Services → Credentials → your OAuth client (Web application), add the **Authorized
-redirect URI** `https://<project>.pages.dev/api/gmail/oauth/callback` once. Keep the `localhost` one for local
-development. Never add a `trycloudflare.com` URL. While the consent screen is in **Testing**, Google expires refresh
-tokens after about 7 days: reconnect Gmail when that happens.
-
-## A9. Verify (in this order)
-
-1. On the laptop: `curl -i http://127.0.0.1:4000/api/health` → **401 `PROXY_AUTH_REQUIRED`** (no localhost bypass).
-2. From anywhere: `curl -i https://<random-words>.trycloudflare.com/api/health` → **401 `PROXY_AUTH_REQUIRED`**.
-   Never test with the real secret on the command line.
-3. Signed out, through Pages: `curl -i https://<project>.pages.dev/api/profile` → **401 `AUTH_REQUIRED`**, and
-   `curl -i https://<project>.pages.dev/api/auth/session` → `{"required":true,"authenticated":false}`.
-4. Cross-site write: `curl -i -X POST https://<project>.pages.dev/api/auth/login -H "Origin: https://example.com"`
-   → **403 `CSRF_REJECTED`**.
-5. In a browser: open `https://<project>.pages.dev` → login screen. A wrong password shows "Incorrect password."; the
-   right one opens the app. Reload: still signed in. In the browser's developer tools (Application → Cookies) the
-   `__Host-jsa_session` cookie shows HttpOnly ✓, Secure ✓, SameSite Lax, no Domain other than the Pages host.
-6. Settings → AI is reachable and the dashboard loads.
-7. Connect Gmail; you return to `…/settings?gmail=connected`. Approving a draft shows that sending is turned off.
-8. Sign out → login screen; reload → still the login screen.
-9. Only if you decide to test real sending: set `EMAIL_SENDING=enabled`, restart, and send one email **to an address you
-   own**. Set it back to `disabled` afterwards.
-
-## A10. Troubleshooting
-
-| Symptom | Meaning |
+| Setting | Value at launch |
 | --- | --- |
-| `503 PROXY_NOT_CONFIGURED` | A Pages variable is missing/invalid (A3), or the change wasn't redeployed. |
-| `502 PROXY_AUTH_REJECTED` | The backend refused the proxy secret: Pages and laptop `PROXY_SHARED_SECRET` differ. |
-| `502 API_UNREACHABLE` | Laptop off/asleep, backend not running, tunnel stopped, or `API_ORIGIN` is an old tunnel URL. |
-| `403 HOST_NOT_ALLOWED` | `ALLOWED_HOSTS` doesn't match the current tunnel hostname (A5 step 2). |
-| `403 CSRF_REJECTED` on sign-in | You opened a preview URL, or `CLIENT_ORIGIN` isn't exactly `https://<project>.pages.dev`. |
-| `401 AUTH_REQUIRED` | Not signed in, or the session expired / was signed out. Sign in again. |
-| "Incorrect password." | Wrong password — or `APP_PASSWORD_HASH` was generated from a different password. |
-| `429 LOGIN_RATE_LIMITED` | Too many failed attempts. Wait 15 minutes (or restart the backend to reset the counters). |
-| Signed out after every backend restart | `server/data/sessions.json` can't be written (check folder permissions). |
-| `503 EMAIL_SENDING_DISABLED` | Expected while `EMAIL_SENDING=disabled`. Nothing was sent. |
-| Backend exits at start | Read its message: missing/weak/malformed setting, or `SESSION_SECRET` equal to `PROXY_SHARED_SECRET`. |
-| `cloudflared` won't start a Quick Tunnel | A `config.yml` in `%USERPROFILE%\.cloudflared\` may interfere; move it aside while using a Quick Tunnel. |
-| `524` after ~100 s | Cloudflare's limit for one response. Draft in smaller batches; long people searches may hit it. |
+| AI | **Off** (`AI_PROVIDER=none`, `AI_FALLBACK=none`). Ollama runs only on your own computer. |
+| Gmail | **Not connected.** No Google credentials on the server. |
+| Email sending | **Off** (`EMAIL_SENDING=disabled`). |
+| Backend instances / SQLite writers | **One.** Never run a second copy against the same volume. |
 
-## A10a. Updating the app (backups and migrations)
+Placeholders used below: `<elastic-ip>` (the instance's Elastic IP), `<project>` (the Vercel project name),
+`<your-ip>` (your own public IP), `<vol-id>` (the EBS volume ID). Never commit or paste real secrets anywhere.
 
-1. Stop the backend and **copy `server/data`** (database and resumes) somewhere safe. This copy is your recovery point.
-2. Pull the new version and run `npm ci` from the repo root.
-3. Start the backend. It applies new database migrations by itself on start (`Batch N: …` in the log).
-4. If something is wrong, stop the backend and put the copied `server/data` back. That is the supported way back.
+## 1. What is in the repository
 
-Keep a private copy of `.env` too: the backup needs the same `TOKEN_ENCRYPTION_KEY` to use the saved Gmail connection.
-
-Restoring the copy is the supported undo. The rollback commands (`npm run migrate:status`, `migrate:rollback:one`,
-`migrate:rollback:batch`, see SETUP section 7) only preview unless you add `--yes`, save a database copy first, and
-refuse under `NODE_ENV=production` without `--allow-production`. On an install whose tables were all created on the
-first start, the last batch is every table: a batch rollback deletes all your data.
-
-## A11. Security limitations of this free setup
-
-- **One password protects everything.** There is no second factor and no account recovery. Use a long, unique
-  passphrase. Anyone who has it has full access to your data and (if enabled) Gmail sending.
-- **The site and the tunnel URL are public.** Anyone can load the login screen and try passwords (rate-limited), and
-  anyone who learns the tunnel URL can send requests to your laptop (refused without the proxy secret, but they still
-  arrive, are logged and count against the general rate limit).
-- **Lockout by others is possible.** The global sign-in limit (30 failures / 15 minutes) stops distributed guessing but
-  lets someone else keep you locked out while they keep trying. A backend restart resets the counters.
-- **Static secrets.** The proxy secret and session secret don't expire on their own; rotate them (A7) if they may have
-  leaked. The proxy secret is stored in Pages (encrypted) and in your `.env`; the hash and session secret only in `.env`.
-- **Sessions are bearer tokens.** A stolen session cookie works from anywhere until it expires or you sign out (it is
-  HttpOnly, Secure and host-only, which makes stealing it hard, but not impossible, e.g. with malware on your machine).
-- **Quick Tunnels are for testing:** no uptime guarantee, request limits, a new URL on every start, and a ~100-second
-  response limit.
-- **Everything runs on your laptop.** If the laptop is compromised, so are the database, resumes, `.env` and tokens.
-  Keep it updated and use disk encryption (BitLocker).
-- Real email sending is off by default in production and must be enabled explicitly.
-
----
-
-# Part B: named tunnel (future work — not needed now)
-
-When you own a domain on Cloudflare you can replace the Quick Tunnel with a **named tunnel**: the API hostname then
-never changes (no more `ALLOWED_HOSTS` / `API_ORIGIN` updates). This works **without Cloudflare Access**: keep the
-password sign-in and the shared secret exactly as in Part A and change only the URLs.
-
-## B1. Named tunnel (only port 4000)
-
-1. `cloudflared tunnel login`, then `cloudflared tunnel create job-agent` (note the tunnel ID).
-2. `cloudflared tunnel route dns job-agent api.<domain>`
-3. `%USERPROFILE%\.cloudflared\config.yml`:
-
-   ```yaml
-   tunnel: <tunnel-id>
-   credentials-file: C:\Users\<you>\.cloudflared\<tunnel-id>.json
-   ingress:
-     - hostname: api.<domain>
-       service: http://127.0.0.1:4000
-     - service: http_status:404
-   ```
-
-   Do **not** add `httpHostHeader` and do **not** add any rule for port 11434.
-4. `cloudflared service install` (as administrator) so it survives restarts.
-
-## B2. Settings
-
-- Pages: `API_ORIGIN` = `https://api.<domain>`; optionally a custom domain `app.<domain>` for the site.
-- Laptop `.env`: `ALLOWED_HOSTS=api.<domain>`; if you use `app.<domain>`, also `CLIENT_ORIGIN=https://app.<domain>` and
-  `GOOGLE_REDIRECT_URI=https://app.<domain>/api/gmail/oauth/callback` (add that redirect URI in Google Cloud Console and
-  reconnect Gmail).
-
-## B3. Optional: add Cloudflare Access as an extra layer
-
-Only if you later activate Cloudflare Zero Trust (Cloudflare may ask for a payment method even on the free plan). The
-code supports it; the password sign-in stays required either way.
-
-- **API (`api.<domain>`):** Access application with policy Action **Service Auth**, Include a **Service Token**
-  (`pages-proxy`). Its AUD tag → laptop `CF_ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`) + `CF_ACCESS_AUD`. Put
-  the token in Pages secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`. With both `PROXY_SHARED_SECRET` and the
-  `CF_ACCESS_*` settings, the backend requires both.
-- **Site:** an Access application for `app.<domain>`, `<project>.pages.dev` and `*.<project>.pages.dev` allowing your
-  email. Setting Pages `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD` (that application's AUD) makes the Function verify the
-  Access login too.
-
-| Symptom (Part B with Access) | Meaning |
+| File | Purpose |
 | --- | --- |
-| `401 ACCESS_REQUIRED` | Not signed in to Access, or Pages `CF_ACCESS_AUD` / team domain is wrong. |
-| `502 ACCESS_PROXY_UNAUTHORIZED` | The API's Access app rejected the service token (wrong ID/secret, expired, or policy). |
-| `401 ACCESS_DENIED` from the API | Laptop `CF_ACCESS_AUD` doesn't match the API application, or clock skew > 60 s. |
-| `503 ACCESS_UNAVAILABLE` | The backend couldn't fetch Access signing keys. |
+| `Dockerfile`, `.dockerignore`, `deploy/docker-entrypoint.sh` | The API image: Node 22, no compiler, no `.env`, no data. Starts as root only to take ownership of `/data` and make it owner-only (700/600), then runs as `node` (uid 1000) with no way to regain privileges. |
+| `deploy/aws/compose.yaml` | The two containers. Both restart after a crash, a Docker restart or a reboot. App: no published port, read-only root filesystem, minimal capabilities, refuses to start if `/data` is missing. Caddy: publishes only 443. |
+| `deploy/aws/Caddyfile` | HTTPS with a short-lived Let's Encrypt certificate for the Elastic IP; `/api/*` only; 5 MB body cap; no admin endpoint; logs without request headers or URIs. |
+| `deploy/aws/backend.env.example`, `caddy.env.example` | Templates for the two root-only files in `/etc/job-agent/`. Placeholders only. |
+| `deploy/aws/docker-requires-data.conf` | systemd drop-in: Docker starts only after the EBS volume is mounted. |
+| `api/proxy.js`, `vercel.json` | The Vercel Function and build settings (R1.3). |
+| `npm run db:backup`, `db:check`, `migrate:*` | Online backup (SQLite backup API), integrity/count/resume check, and migration status and rollback (R1.1). |
 
----
+## 2. Costs and AWS safeguards (read before creating anything)
 
-# Part C: Vercel frontend + Railway backend (cloud, laptop can be off)
+Nothing here is free by default. Check your own account first: **Billing and Cost Management → Free Tier** shows which
+offer applies and how much credit remains. Prices below are AWS's published on-demand rates for us-east-1 and vary by
+region (Mumbai is slightly higher). Confirm them on the EC2, EBS and VPC pricing pages for your region.
 
-Implemented in R1.3, **not deployed yet**. Provider terms were checked on 2026-12-23 (Railway Free: no card, $5 of usage a
-month, one 0.5 GB volume, services sleep when idle). Re-check them before you start: free plans change.
-
-```
-Browser ──► https://<project>.vercel.app                (Vercel Hobby: static app)
-              └─ /api/*  → rewrite → Vercel Function api/proxy.js (same code as the Pages Function)
-                   • writes must come from this site (Origin check)
-                   • forwards an allowlist of headers + ONLY the session cookie
-                   • adds X-Proxy-Auth: <shared secret> and X-Proxy-Client-IP (Vercel's x-real-ip)
-                   • 4.5 MB body cap, 55 s timeout, wakes a sleeping backend (GET retried once; writes never)
-                        └─► https://<service>.up.railway.app     (Railway Free, one container)
-                              Express in Docker, as user `node`, HOST=0.0.0.0, PORT from Railway
-                              host check → proxy secret → CSRF → session (same as Part A)
-                              └─► /data  (Railway volume, 0.5 GB): app.db (+WAL), uploads/resumes, sessions.json, backups/
-                              No Ollama. AI_PROVIDER=none, AI_FALLBACK=none.
-```
-
-## C1. What is implemented (in the repository)
-
-| Piece | File | Notes |
+| Resource | Approximate cost | Notes |
 | --- | --- | --- |
-| Backend image | `Dockerfile`, `.dockerignore`, `deploy/docker-entrypoint.sh` | Node 22. No compiler (better-sqlite3 ships Linux binaries, checked at build). Starts as root only to take ownership of the volume, then runs as `node` with `umask 077` and no way to regain privileges. No `.env`, data, tests or frontend in the image. |
-| Persistent data | `DATA_DIR` (`server/src/config/env.js`, `dataDir.js`) | `DATA_DIR=/data` puts the database, WAL files, resumes, `sessions.json` and migration backups on the volume. Paths outside it are refused. Folders `0700`, files `0600`. |
-| AI off | `AI_PROVIDER=none` (`server/src/ai/providers/none.js`) | Nothing contacted. AI features show "AI is turned off on this server" and their manual paths work. `AI_FALLBACK` stays `none`. |
-| Vercel proxy | `api/proxy.js`, `vercel.json` | Reuses `functions/api/[[path]].js`. SPA fallback to `index.html`; `/api/*` rewritten to the function. |
-| Resume limit | 4 MB, server and browser | Keeps a whole upload under Vercel's 4.5 MB request limit. Refused, never truncated. |
-| Backups and checks | `npm run db:backup`, `npm run db:check` | Online backup (safe while running); integrity, migrations, record counts and resume files (counts only). |
+| EC2 `t3.micro` (2 vCPU burst, 1 GiB) | ~$7.6/month | Free Tier eligible. `t3.small` (2 GiB) ~2× if the micro proves tight. |
+| Public IPv4 (the Elastic IP) | $0.005/hour ≈ $3.65/month | Charged for every public IPv4, in use or idle. The legacy Free Tier included 750 hours a month on EC2. **An Elastic IP kept while the instance is stopped is still charged.** |
+| EBS gp3: 8 GiB root + 4 GiB data | ~$0.08/GiB-month ≈ $1/month | Charged while the volume exists, even with the instance stopped. |
+| EBS snapshots (manual, section 15) | ~$0.05/GiB-month of changed data | Only if you take them; delete old ones. |
+| Data transfer out | first 100 GB/month free across AWS | This app uses very little. |
+| **Total** | **≈ $12–13/month** without Free Tier | |
 
-## C2. Manual steps (provider setup, not done yet)
+- **Free Tier, accounts opened from 15 July 2025:** $100 credit at sign-up, plus up to $100 more for completing
+  activities. On the *free plan*, nothing is billed, but the plan ends after 6 months or when the credits run out. To
+  keep the instance after that you must upgrade to a paid plan. That is a billing decision for you; nothing here does it.
+- **Accounts opened before 15 July 2025 (legacy Free Tier):** 750 hours a month of `t2.micro`/`t3.micro` and 30 GB of
+  EBS for 12 months from sign-up, plus 750 hours a month of public IPv4. After that, normal rates apply.
+- **Don't create:** NAT Gateway, load balancers, Route 53 hosted zones, AWS Backup plans, CloudWatch detailed
+  monitoring, extra Elastic IPs or extra volumes. None of them is needed.
+- **AWS Budgets:** create a monthly cost budget (for example $5) with email alerts at 50%, 80% and 100% of actual and
+  forecasted cost. **Alerts only notify you; they never stop spending.** To stop costs you must stop or terminate
+  resources yourself. Stopping the instance still leaves EBS and the Elastic IP charges.
 
-Do these yourself; none of them has been done. Use placeholders until you have the real values.
+## 3. Networking and security design
 
-1. **Secrets** (on your computer, once). `npm run auth:hash-password -w server` → `APP_PASSWORD_HASH`;
-   `npm run auth:secret -w server` twice → `SESSION_SECRET` and `PROXY_SHARED_SECRET` (different values);
-   `TOKEN_ENCRYPTION_KEY`: keep the one from your laptop `.env` if you will move your data (C4), otherwise a new one.
-2. **Railway** (free plan, no card): New project → Deploy from your GitHub repo. Railway finds the `Dockerfile`.
-   - Add a **volume** mounted at `/data`.
-   - Keep **one replica** (SQLite allows one writer).
-   - Settings → Networking → generate the `*.up.railway.app` domain (custom domains are not available on Free).
-   - Variables (C3). Do not set a healthcheck path: every API route, `/api/health` included, needs the proxy secret.
-3. **Vercel** (Hobby): New project from the same repo, root directory = repository root (`vercel.json` sets the build).
-   Environment variables `API_ORIGIN` and `PROXY_SHARED_SECRET` (C3), for Production only. Deploy.
-4. **Railway again**: set `CLIENT_ORIGIN` and `GOOGLE_REDIRECT_URI` to the Vercel URL (C3), redeploy.
-5. **Google Cloud Console** (only when you want Gmail): add the authorized redirect URI
-   `https://<project>.vercel.app/api/gmail/oauth/callback`. Scopes are unchanged.
+The Vercel Function must reach the backend over the internet. Vercel Hobby has **no fixed outbound IP addresses**
+(Static IPs are a Pro/Enterprise feature), so port 443 can't be limited to Vercel's addresses. Security therefore
+comes from four layers:
 
-## C3. Environment variables
+1. **AWS security group (the firewall):**
 
-**Railway (backend)**. Placeholders only; real values go in Railway's Variables page, never in the repository.
+   | Inbound | Port | Source | Why |
+   | --- | --- | --- | --- |
+   | HTTPS | 443/tcp | 0.0.0.0/0 | Vercel's functions (dynamic IPs). Caddy only. |
+   | SSH | 22/tcp | `<your-ip>/32` | Administration, your IP only. Update the rule when your IP changes, or remove it and use AWS Systems Manager Session Manager (no inbound port). |
+
+   Nothing else: not 80, 8080, 2375/2376 (Docker), 2019 (Caddy admin) or 11434 (Ollama). Outbound stays at the default
+   "all", which the app needs for job boards and later Gmail, and the instance needs for updates and certificate
+   renewal.
+2. **The host:**
+   - only Caddy's 443 is published;
+   - the API container has no port on the host, and the Docker daemon listens only on its local socket (the default);
+   - no Ollama, no database server: SQLite is a file on `/data`, never served;
+   - require IMDSv2 with hop limit 1, so containers can't read instance metadata;
+   - no IAM role is attached;
+   - Ubuntu's unattended security upgrades stay on.
+3. **Caddy:**
+   - TLS 1.2+ with a publicly trusted certificate for the Elastic IP;
+   - only `/api/*` is forwarded; every other path, and any other Host, gets 404;
+   - bodies over 5 MB are refused;
+   - no admin API; no access log, and error logs drop request headers and URIs, so the proxy secret, CSRF tokens,
+     cookies and OAuth codes never reach a log.
+4. **The app (unchanged):**
+   - Host must equal `ALLOWED_HOSTS` (the Elastic IP);
+   - every request needs `X-Proxy-Auth` (a constant-time compare);
+   - writes need `X-Requested-With`, `Origin = CLIENT_ORIGIN` and the session's CSRF token;
+   - a password session with a `__Host-` cookie (Secure, HttpOnly, SameSite=Lax);
+   - per-visitor sign-in rate limits (Vercel's `x-real-ip`) plus general and AI rate limits;
+   - resumes need a session.
+
+**Alternatives considered:**
+- **Cloudflare Quick Tunnel:** no inbound port, but its hostname changes on every restart (Vercel would need
+  reconfiguring after every reboot), and Cloudflare offers it for testing only.
+- **Cloudflare named tunnel:** needs a domain on Cloudflare, so a paid domain and DNS changes.
+- **Tailscale Funnel:** free, outbound-only, with a stable hostname. But it puts a third party in the request path, and
+  Tailscale itself advises against using Funnel for services holding sensitive data, which this app does (resumes,
+  Gmail tokens).
+
+Direct HTTPS with these four layers is the simplest secure option that needs no extra account or payment.
+
+**Certificate without a domain:** Let's Encrypt issues certificates for IP addresses (generally available since January
+2026). They are short-lived (about 6 days) and Caddy renews them automatically. Caddy answers the challenge on port 443
+(TLS-ALPN). *This has not been tested against the real Let's Encrypt service yet; it's the first thing to confirm when
+the instance exists (section 11).* If issuance fails:
+1. Temporarily allow port 80 in the security group and add `- "80:80"` to Caddy's `ports`, which allows the HTTP
+   challenge.
+2. If that doesn't help either, report it. A free DNS-name service or a domain would be a separate decision.
+
+## 4. AWS resources (all manual; nothing created yet)
+
+| # | Resource | Setting |
+| --- | --- | --- |
+| 1 | Region | One region near you (e.g. ap-south-1, Mumbai). Everything below in the **same Availability Zone**. |
+| 2 | Key pair | ED25519, private key kept only on your computer. |
+| 3 | Security group `job-agent` | Section 3 rules. |
+| 4 | EC2 instance | Ubuntu Server 24.04 LTS (64-bit x86), `t3.micro`, 8 GiB gp3 root (encrypted), IMDSv2 required, hop limit 1, no IAM role, termination protection on. |
+| 5 | EBS volume | gp3, 4 GiB, **encrypted**, same AZ as the instance, name `job-agent-data`. Attached as a second volume; *not* deleted on instance termination. |
+| 6 | Elastic IP | One, associated with the instance. It stays the same across stop/start and reboots, so Vercel's `API_ORIGIN` never changes. |
+| 7 | AWS Budget | Section 2. |
+
+## 5. Prepare the instance
+
+On the instance (`ssh -i <key> ubuntu@<elastic-ip>`):
+
+```bash
+sudo apt-get update && sudo apt-get -y upgrade
+# 1 GiB swap: protects the small instance during image builds.
+sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Install Docker Engine and the Compose plugin from Docker's official apt repository (docs.docker.com → Install Docker
+Engine on Ubuntu). Don't add your user to the `docker` group (that is root-equivalent); use `sudo docker`. Then:
+
+```bash
+sudo systemctl enable docker containerd
+sudo ss -ltnp   # only sshd (22) should be listening on a public address
+```
+
+## 6. The EBS data volume at `/data`
+
+**Never format a volume that might hold data.** These steps format only after checking that the volume is empty.
+
+1. Find the volume. On this instance type it appears as an NVMe device, not under the name shown in the console. Match
+   it by serial (the volume ID without its dash):
+   ```bash
+   lsblk -o NAME,SIZE,SERIAL,FSTYPE,MOUNTPOINT
+   ```
+   The data volume is the 4G device whose SERIAL is `vol<vol-id digits>`, e.g. `/dev/nvme1n1`.
+2. Check that it is empty:
+   ```bash
+   sudo file -s /dev/nvme1n1
+   sudo blkid /dev/nvme1n1
+   ```
+   `data` and no blkid output mean empty. **If it shows a filesystem, stop: it holds data. Don't format it.**
+3. Format, only a new, empty volume:
+   ```bash
+   sudo mkfs.ext4 -L jsa-data /dev/nvme1n1
+   ```
+4. Make the empty mount point immutable, so nothing can be written to the root disk if the volume is ever missing,
+   then mount it by UUID:
+   ```bash
+   sudo mkdir -p /data && sudo chattr +i /data
+   sudo blkid -s UUID -o value /dev/nvme1n1
+   ```
+   Add one line to `/etc/fstab`:
+   ```
+   UUID=<uuid> /data ext4 defaults,nofail,noatime 0 2
+   ```
+   Then mount and check:
+   ```bash
+   sudo mount -a && findmnt /data
+   ```
+   `nofail` lets the instance boot even if the volume is missing, so you can still SSH in.
+5. Permissions:
+   ```bash
+   sudo chown root:root /data && sudo chmod 700 /data
+   ```
+   On every start, the container makes the contents owned by the app user (uid 1000) and owner-only.
+6. Make Docker wait for the volume:
+   ```bash
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo cp deploy/aws/docker-requires-data.conf /etc/systemd/system/docker.service.d/10-requires-data.conf
+   sudo systemctl daemon-reload
+   ```
+   If `/data` isn't mounted, Docker doesn't start, so neither does the app. Compose also refuses a missing `/data`
+   (`create_host_path: false`).
+
+## 7. Get the code onto the instance
+
+The repository is private. Either clone it with a **read-only deploy key** (GitHub → repository → Settings → Deploy
+keys), or copy a reviewed snapshot from your computer:
+
+```bash
+git archive --format=tar <commit> | ssh ubuntu@<elastic-ip> 'sudo mkdir -p /opt/job-agent && sudo tar -xf - -C /opt/job-agent'
+```
+
+Deploy a reviewed commit, not an unreviewed branch tip.
+
+## 8. Configuration and secrets
+
+Generate the secrets **on your own computer**:
+- `npm run auth:hash-password -w server` gives `APP_PASSWORD_HASH`;
+- `npm run auth:secret -w server`, run twice, gives `SESSION_SECRET` and `PROXY_SHARED_SECRET`;
+- a new `TOKEN_ENCRYPTION_KEY`. Reuse your local one only when you import your data (section 14).
+
+On the instance:
+
+```bash
+sudo install -d -m 700 /etc/job-agent
+sudo install -m 600 /opt/job-agent/deploy/aws/backend.env.example /etc/job-agent/backend.env
+sudo install -m 600 /opt/job-agent/deploy/aws/caddy.env.example /etc/job-agent/caddy.env
+sudoedit /etc/job-agent/backend.env   # replace every <placeholder>; don't echo secrets into the shell history
+sudoedit /etc/job-agent/caddy.env     # SITE_ADDRESS=<elastic-ip>
+```
+
+**EC2 (`/etc/job-agent/backend.env`):**
 
 | Variable | Value |
 | --- | --- |
-| `NODE_ENV` | `production` (set in the image) |
-| `PORT` | set by Railway; the image defaults to 8080 |
-| `DATA_DIR` | `/data` (set in the image; must match the volume mount) |
-| `APP_PASSWORD_HASH` | from step 1 |
-| `SESSION_SECRET` | from step 1 |
-| `PROXY_SHARED_SECRET` | from step 1 (same value as on Vercel) |
-| `TOKEN_ENCRYPTION_KEY` | 64 hex characters (step 1) |
+| `NODE_ENV`, `HOST`, `PORT`, `DATA_DIR` | fixed by `compose.yaml`: `production`, `0.0.0.0`, `8080`, `/data` |
+| `APP_PASSWORD_HASH` | scrypt hash of your password |
+| `SESSION_SECRET` | random, different from the proxy secret |
+| `PROXY_SHARED_SECRET` | random; the same value as on Vercel |
+| `TOKEN_ENCRYPTION_KEY` | 64 hex characters |
 | `CLIENT_ORIGIN` | `https://<project>.vercel.app` |
-| `ALLOWED_HOSTS` | `<service>.up.railway.app` |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | only when you set up Gmail |
-| `GOOGLE_REDIRECT_URI` | `https://<project>.vercel.app/api/gmail/oauth/callback` |
-| `AI_PROVIDER` / `AI_FALLBACK` | `none` / `none` (set in the image) |
-| `EMAIL_SENDING` | **leave unset** (off). Set `enabled` only when you mean to send real email. |
+| `ALLOWED_HOSTS` | `<elastic-ip>` |
+| `AI_PROVIDER` / `AI_FALLBACK` | `none` / `none` |
+| `EMAIL_SENDING` | `disabled` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | not set until Gmail is configured later |
+
+**Vercel (Project → Settings → Environment Variables, Production, marked Sensitive):** `API_ORIGIN` =
+`https://<elastic-ip>` and `PROXY_SHARED_SECRET`. Never name them `VITE_*`: that would put them in the browser bundle.
 
 There is no `ALLOWED_ORIGINS` setting: `CLIENT_ORIGIN` is the one site allowed to make changes.
 
-**Vercel (frontend)**: `API_ORIGIN` = `https://<service>.up.railway.app` and `PROXY_SHARED_SECRET`. Server-side only:
-never name them `VITE_*`, which would put them in the browser bundle.
+## 9. Start the backend
 
-## C4. Moving your existing data (optional)
+```bash
+cd /opt/job-agent/deploy/aws
+sudo docker compose up -d --build
+sudo docker compose ps
+sudo docker compose logs --tail 50
+```
 
-Start fresh if you can: sign in, upload your resume again and connect Gmail. To keep your records instead:
+- `docker compose ps` should show only `0.0.0.0:443->443/tcp` published.
+- The app logs `API listening`; Caddy logs that it obtained a certificate.
 
-1. Stop the app on the laptop.
-2. `npm run db:backup -- --out <folder>`: an online copy of `server/data/app.db` (SQLite backup API, file mode 600).
-3. Copy `server/data/uploads/` next to it.
-4. Keep `.env` privately: the cloud backend needs the **same** `TOKEN_ENCRYPTION_KEY` to use the saved Gmail connection.
-5. Transfer the copy privately (never through the repository, a chat or a public link).
-6. Restore into the volume as `/data/app.db` and `/data/uploads/`, with the service stopped. *How to copy files into
-   a Railway volume (for example with the Railway CLI) has not been verified; confirm it before relying on it.*
-7–8. `npm run db:check` on the restored volume: integrity `ok`, record counts equal to the laptop's, `0 missing` resume
-   files.
-9. Start the service: pending migrations apply on start; `db:check` again.
-10. Sign in, open Settings: Gmail shows connected if the key matched.
+Migrations run automatically on the first start (empty database).
 
-This procedure is tested with synthetic data (`server/test/r1Cloud.test.js`). Your laptop database is never changed by it.
+## 10. Vercel project
 
-## C5. Checks after deploying
+1. New project from the GitHub repository. The root directory is the **repository root**. `vercel.json` sets everything
+   else:
+   - install: `npm ci --workspace client --include-workspace-root`;
+   - build: `npm run build --workspace client`;
+   - output: `client/dist`;
+   - the `/api/*` rewrite to the function (60 s max duration);
+   - the SPA fallback to `index.html`.
+2. Production Branch: the branch holding the reviewed deployment code (`main` once R1.3/R1.4 are merged).
+3. Environment variables as in section 8, then deploy.
+4. Vercel's Deployment Protection covers preview deployments by default. The production URL is public; the app's own
+   sign-in protects it.
 
-| Check | Expected |
-| --- | --- |
-| `https://<service>.up.railway.app/api/health` directly | **401 `PROXY_AUTH_REQUIRED`**. This also proves the container is up. |
-| Same with another `Host` | 403 |
-| `https://<project>.vercel.app` | login screen |
-| Sign in through Vercel; reload; wait 15 min; reload | still signed in (sessions survive sleep and restarts) |
-| Upload a synthetic resume under 4 MB, download it, redeploy Railway, download again | same file |
-| A file over 4 MB | refused with a message |
-| Settings → AI provider | "AI turned off on this server" |
-| Settings → Gmail | sending off |
-| Railway logs | no passwords, secrets, cookies or email addresses |
+## 11. Verify the deployment (synthetic data only)
 
-## C6. Sleep, cold starts and background tasks (Railway Free)
+Keep Gmail disconnected and sending off throughout. Use made-up records (e.g. "Synthetic Co", `person@example.test`).
 
-- **Sleep.** Railway Free runs services serverless: after about 5 to 10 minutes without *outbound* traffic the
-  service goes to sleep (whether the process is frozen or stopped is not documented; the app is safe either way), and
-  the next request wakes it. The app makes no outbound traffic when idle (SQLite is a
-  local file, AI is off), so it **will** sleep.
-- **Cold start.** The first request after sleep can take several seconds, and Railway's edge may answer `502` meanwhile.
-  The Vercel proxy retries a GET once after 2 s, and otherwise answers **503 `API_STARTING`** ("try again in a few
-  seconds"). Writes are never retried automatically.
-- **Background tasks do not run while it sleeps.** Job-source checks and cleanup run only while the container is awake;
-  scheduled ones catch up on the next wake. Do not rely on anything running on a schedule.
-- **Interrupted tasks.** On stop the runner gets 10 s to finish the current task, then releases it. If the container is
-  stopped harder, the task's 2-minute lease expires and the next start recovers it:
-  - re-runs only task types marked safe to repeat (job discovery, people discovery);
-  - never beyond their attempt limit;
-  - a stopped process can't write a result for a task it lost.
+| Check | How | Expected |
+| --- | --- | --- |
+| Certificate | `curl -sI https://<elastic-ip>/api/health` from your computer | TLS succeeds with no `-k`; 401 |
+| No proxy secret | the same request | **401 `PROXY_AUTH_REQUIRED`** |
+| Other paths | `curl -s -o /dev/null -w '%{http_code}' https://<elastic-ip>/` | 404 |
+| Closed ports | from your computer: `nc -vz <elastic-ip> 8080`, `80`, `2375` | refused or timed out |
+| Login and logout | `https://<project>.vercel.app` | wrong password refused; right one signs in; sign out works |
+| Session persistence | reload; restart the app (`sudo docker compose restart app`) | still signed in |
+| Pages | Dashboard, Jobs, Contacts, Follow-ups, Analytics, Settings | load without errors |
+| Resume | upload a synthetic resume under 4 MB, download it; try one over 4 MB | identical file; larger one refused with a message |
+| Settings | AI provider, Gmail | "AI turned off on this server"; Gmail not connected; sending off |
+| SQLite | `sudo docker compose exec -u node app node server/src/db/migrate.js check` | `Integrity: ok`, `journal: wal`, 0 pending, 0 missing |
+| Container restart | `sudo docker compose restart` | data and session still there |
+| Crash | `sudo kill -9 $(sudo docker inspect -f '{{.State.Pid}}' job-agent-app-1)` | the app restarts by itself within seconds |
+| Reboot | `sudo reboot`, wait 1–2 min | both containers running; data and session still there |
+| Backend down | `sudo docker compose stop app`, then use the site; `start app` afterwards | "not reachable right now"; nothing saved twice |
+| Logs | `sudo docker compose logs \| grep -iE 'x-proxy-auth\|jsa_session=\|csrf'` | nothing |
+| Bundle | search the deployed JS for the secret's first characters | not found |
 
-  A discovery run keeps making outbound requests, so it is unlikely to be put to sleep mid-run; if it is, the run is
-  recovered as above.
-- **Usage allowance.** $5 a month. A container kept awake around the clock uses roughly that on its own (0.5 GB RAM at
-  Railway's listed rates), so let it sleep. When the allowance runs out, Railway stops the service until the next cycle;
-  the volume is kept and nothing is billed without a card.
+## 12. Remove the synthetic records before importing real data
 
-## C7. Backup, rollback and recovery
+The validation data lives in the same environment, so clear it once you are satisfied:
 
-- **Backups.** The 0.5 GB volume has no automatic backups on Free. Make your own:
-  - `npm run db:backup` inside the service, or before any migration or restore;
-  - every R1.1 rollback also takes one first;
-  - copy backups off the volume (C4, step 5).
-- **App rollback.** Redeploy the previous deployment in Railway and in Vercel. The volume is untouched. A rollback to
-  an older version whose code predates a migration needs the database restored too (R1.1 commands, SETUP section 7).
-- **Lost volume.** Restore the latest backup copy into a new volume (C4, steps 6 to 10).
+1. Stop: `sudo docker compose down`.
+2. Move the validation files aside:
+   ```bash
+   sudo mkdir /data/_validation && sudo sh -c 'mv /data/app.db* /data/sessions.json /data/uploads /data/_validation/'
+   ```
+   Keep `/data/backups` if you want; it holds only synthetic data.
+3. Either import your data (section 14), or start empty with `sudo docker compose up -d`.
+4. When the real data is verified, delete `/data/_validation`.
+
+## 13. Day-to-day operations
+
+- **Update the app:** back up first (section 15), copy or check out the new reviewed commit, then
+  `sudo docker compose up -d --build`. Migrations run on start.
+- **Database commands** run as the app user inside the container:
+  ```bash
+  sudo docker compose exec -u node app node server/src/db/migrate.js <status|check|backup|rollback:one ...>
+  ```
+  Run as root, they are refused, because files created by root would lock the app out of its own database.
+- **Logs:** `sudo docker compose logs --tail 200`. They are capped at 3 × 10 MB per container, and contain no
+  passwords, secrets, tokens, cookies or email contents.
+- **Rotate a secret:** edit `/etc/job-agent/backend.env` (and Vercel for the proxy secret), then
+  `sudo docker compose up -d`. Changing `SESSION_SECRET` signs everyone out. **Never change `TOKEN_ENCRYPTION_KEY`
+  once Gmail is connected**: stored tokens would no longer decrypt.
+
+## 14. Moving your local data to the server (procedure; not done yet)
+
+Do this only after section 11 passes. Your local copy stays untouched until the server copy is verified. This
+procedure has been rehearsed with synthetic data against the real container image.
+
+1. **Stop the local backend.**
+2. **Back up the database** with the SQLite backup API:
+   ```bash
+   npm run db:backup -- --out <transfer-folder>
+   ```
+   This writes a consistent copy, mode 600.
+3. **Back up the resumes:**
+   ```bash
+   cd server/data/uploads
+   tar -cf <transfer-folder>/uploads.tar resumes
+   sha256sum resumes/* > <transfer-folder>/resumes.sha256
+   ```
+   Then save the local counts: `npm run db:check > <transfer-folder>/local-check.txt` (counts only, no contents).
+4. **Keep your local `.env` privately.** The server needs the **same `TOKEN_ENCRYPTION_KEY`**: put it into
+   `/etc/job-agent/backend.env` (section 8) before starting.
+5. **Transfer securely** over SSH:
+   ```bash
+   scp -r <transfer-folder> ubuntu@<elastic-ip>:/tmp/jsa-import
+   ```
+   Never through the repository, a chat, email or a file-sharing link.
+6. **Restore the database** with the app stopped:
+   ```bash
+   sudo docker compose down
+   sudo cp /tmp/jsa-import/app-*-manual.db /data/app.db
+   ```
+   `/data` must not contain the synthetic files any more (section 12).
+7. **Restore the resumes:**
+   ```bash
+   sudo mkdir -p /data/uploads
+   sudo tar -xf /tmp/jsa-import/uploads.tar -C /data/uploads --no-same-owner
+   ```
+8. **Start**, then **check integrity**:
+   ```bash
+   sudo docker compose up -d
+   sudo docker compose exec -u node app node server/src/db/migrate.js check
+   ```
+   The entrypoint fixes ownership and modes (700/600). Expect `Integrity: ok` and `0 missing`.
+9. **Compare record counts** with `local-check.txt`. A table added by a newer migration may appear with 0.
+10. **Compare resume checksums:**
+    ```bash
+    cd /data/uploads && sudo sha256sum -c /tmp/jsa-import/resumes.sha256
+    ```
+11. **Verify token decryption:** Settings → Gmail shows the saved account. If the key didn't match, the connection
+    can't be used; nothing is sent.
+12. **Migration status:** `migrate.js status` shows 0 pending. Pending migrations apply on start.
+13. **Use the app:** sign in, open each page, download a resume. Then delete `/tmp/jsa-import`, and keep the local
+    copy until you've used the server for a while.
+
+Gmail sending stays off after the move. Turning it on (`EMAIL_SENDING=enabled`) is a separate, explicit decision.
+
+## 15. Backup and recovery
+
+| What | How | Where to keep it |
+| --- | --- | --- |
+| Database | `sudo docker compose exec -u node app node server/src/db/migrate.js backup` (online, consistent, mode 600) | `/data/backups/`, then copied off the server |
+| Resumes | `sudo tar -C /data -cf /tmp/resumes-<date>.tar uploads` | with the database copy |
+| Off-server copy | `scp ubuntu@<elastic-ip>:/data/backups/<file> .` and the tar, to an encrypted disk on your computer | never in the repository, email, chat or a public share |
+| Whole volume | EC2 console → Volumes → `job-agent-data` → Create snapshot (encrypted). Stop the app first for a clean copy. | AWS; costs per GB-month; delete old snapshots |
+
+Backups hold your real personal data: keep them only in private, encrypted places, and delete outdated ones.
+
+- **Docker or container failure:**
+  ```bash
+  sudo systemctl status docker
+  sudo docker compose up -d
+  ```
+  Data on `/data` is unaffected. If `/data` isn't mounted, `sudo mount -a`, then start Docker.
+- **Instance failure:**
+  1. Launch a new instance (section 5) in the same AZ.
+  2. Detach the data volume from the old instance and attach it to the new one. If the volume itself is lost, create a
+     volume from the latest snapshot.
+  3. Mount it (section 6, steps 4–6; **don't format**) and re-associate the Elastic IP, so Vercel needs no change.
+  4. Restore `/etc/job-agent/*` from your private copy, then start (section 9).
+- **Restore the database from a backup:**
+  1. Stop the app (`sudo docker compose down`).
+  2. Move the current `app.db`, `app.db-wal` and `app.db-shm` *together* into a dated folder, because a WAL file belongs
+     to its own database.
+  3. Copy the backup in as `/data/app.db`, start, then run `check`.
+
+  R1.1's rollback commands take a backup themselves before changing anything.
+- **Roll back the app:** deploy the previous reviewed commit and `up -d --build`. If the newer version ran a migration,
+  first preview `migrate.js rollback:batch` (it backs up before changing anything), or restore the backup taken before
+  the update. For the frontend, use Vercel's Instant Rollback to the previous deployment.
+
+## 16. Known limitations
+
+- **One instance, no redundancy.** A reboot or deploy causes about a minute of downtime: GETs are retried once and
+  writes are never retried.
+- **IP-address certificates** are new and renew every few days. If renewal fails, the site stops working until it's
+  fixed (section 3).
+- **Port 443 is open to the internet** because Vercel Hobby has no fixed IPs. All protection is above the network layer.
+- **Background tasks** run continuously on the server (it doesn't sleep), but a task cut short by a restart is
+  recovered only if its type is safe to repeat.
+- **AI is off**, and Gmail is unconnected, until you decide otherwise.
