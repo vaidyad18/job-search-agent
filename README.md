@@ -63,7 +63,8 @@ For finding and reviewing people at a company (search provider and budget, Hunte
 | `npm run dev` | API on `127.0.0.1:4000` and UI on `localhost:5173` |
 | `npm run build` then `npm start` | One process on `localhost:4000`, serving the built UI |
 | `npm test` | Server API/DB tests (in-memory, fake external services) and client unit tests |
-| `npm run migrate` / `npm run migrate:rollback` | Database migrations (they also run automatically on start) |
+| `npm run migrate` / `npm run migrate:status` | Apply pending migrations (also automatic on start) / list applied and pending |
+| `npm run migrate:rollback:one` / `migrate:rollback:batch` | Preview a rollback; add `-- --yes` to run it (backup first). See docs/SETUP.md section 7 |
 
 ## Free-tier services and privacy
 | Service | Cost | Notes |
@@ -77,8 +78,18 @@ For finding and reviewing people at a company (search provider and budget, Hunte
 
 **Known limitation:** without a search provider, discovery relies on company-owned pages and GitHub, which rarely list engineers at large companies. With one, expect several current engineers and managers per company. Their professional emails are usually *not* public, so many contacts will be LinkedIn-only unless you confirm an email yourself.
 
+## Deployment
+Local use needs nothing more than the Quick start. To use the app from other devices, docs/DEPLOYMENT.md has two free
+setups (no payment card):
+- **Laptop backend:** Cloudflare Pages + Cloudflare Tunnel (Parts A and B). Ollama stays available; the app is online
+  while the laptop is on.
+- **Cloud backend (R1.3):** Vercel Hobby + Railway Free with a persistent volume (Part C). Online with the laptop off,
+  but AI is off (`AI_PROVIDER=none`), the free backend sleeps when idle, and background jobs run only while it is awake.
+
+Neither is deployed by the repository; each lists the manual provider steps. Resume uploads are limited to 4 MB.
+
 ## Security model
-- The API binds to `127.0.0.1`.
+- The API binds to `127.0.0.1` (`0.0.0.0` only inside the cloud container, behind the host allowlist and proxy secret).
 - **Host-header allowlist** protects against DNS rebinding.
 - **`X-Requested-With` header** is required on every write, which blocks CSRF.
 - Also: strict CORS, Helmet (CSP), general and AI-endpoint rate limits.

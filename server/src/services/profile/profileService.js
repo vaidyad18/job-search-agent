@@ -54,9 +54,9 @@ export const profileService = {
     const type = detectResumeType(file.buffer, file.originalname);
     if (!type) throw badRequest('Only PDF, DOCX or TXT resumes are supported');
     const text = await extractResumeText(file.buffer, type);
-    await fs.mkdir(resumeDir(), { recursive: true });
+    await fs.mkdir(resumeDir(), { recursive: true, mode: 0o700 });
     const storedName = `${crypto.randomUUID()}${RESUME_TYPES[type].ext}`;
-    await fs.writeFile(path.join(resumeDir(), storedName), file.buffer);
+    await fs.writeFile(path.join(resumeDir(), storedName), file.buffer, { mode: 0o600 });
     const id = await resumeRepository.create({
       original_name: path.basename(file.originalname).slice(0, 200),
       mime_type: RESUME_TYPES[type].mime,

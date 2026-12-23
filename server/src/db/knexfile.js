@@ -6,7 +6,8 @@ import { env } from '../config/env.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function buildKnexConfig(filename = env.DATABASE_PATH) {
-  if (filename !== ':memory:') fs.mkdirSync(path.dirname(filename), { recursive: true });
+  // Created owner-only (R1.3); an existing folder is left as it is.
+  if (filename !== ':memory:') fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
   return {
     client: 'better-sqlite3',
     connection: { filename },

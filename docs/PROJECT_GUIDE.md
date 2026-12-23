@@ -220,7 +220,7 @@ SQLite tables, created by nine Knex migrations in `server/src/db/migrations/`. E
 **What:** your professional profile is the *only* source of truth for anything outreach says about you.
 
 **How** (`services/profile/`):
-1. **Upload (PDF/DOCX/TXT, ≤ 5 MB).** The file type is detected from magic bytes, not the extension. Text is extracted locally with `unpdf` / `mammoth`, and the file is stored under a random UUID name.
+1. **Upload (PDF/DOCX/TXT, ≤ 4 MB).** The file type is detected from magic bytes, not the extension. Text is extracted locally with `unpdf` / `mammoth`, and the file is stored under a random UUID name.
 2. **"Extract to profile"** (optional, AI):
    - Emails and phone numbers are pulled out with local regexes first, then **redacted** before the text goes to Gemini.
    - Gemini returns a structured proposal, which is cleaned (invalid URLs dropped, items missing required fields dropped).

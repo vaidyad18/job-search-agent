@@ -1,8 +1,15 @@
-# Deploying: Cloudflare Pages + Cloudflare Tunnel (₹0)
+# Deploying (₹0)
 
-The free hybrid setup: the frontend on Cloudflare Pages, the backend (Express, SQLite, resumes, Ollama) on your own
-Windows laptop, reached through a Cloudflare Quick Tunnel. **No payment card, no Cloudflare Zero Trust, no paid service.**
-The app protects itself with a single-user password sign-in.
+Two free ways to put the app online. Both keep the same protections: one password sign-in, a server-side proxy
+credential, host and origin checks, CSRF tokens and rate limits. Email sending stays off unless you set
+`EMAIL_SENDING=enabled`.
+
+- **Parts A and B: laptop backend.** Frontend on Cloudflare Pages, backend (Express, SQLite, resumes, Ollama) on your
+  Windows laptop through a Cloudflare Tunnel. Works only while the laptop is on. Local AI (Ollama) available.
+- **Part C: cloud backend (R1.3).** Frontend on Vercel Hobby, backend in a container on Railway Free with a persistent
+  volume. Works with the laptop off. **No AI** (`AI_PROVIDER=none`): Ollama stays on your computer.
+
+The rest of this section and Parts A and B describe the laptop setup.
 
 | | Part A: Quick Tunnel + password (current) | Part B: named tunnel (future, optional) |
 | --- | --- | --- |
@@ -266,9 +273,12 @@ tokens after about 7 days: reconnect Gmail when that happens.
 3. Start the backend. It applies new database migrations by itself on start (`Batch N: …` in the log).
 4. If something is wrong, stop the backend and put the copied `server/data` back. That is the supported way back.
 
-Do not use `npm run migrate:rollback --workspace server` as an undo: it rolls back the whole **last batch**, and on an
-install whose tables were all created on the first start that batch is every table, so it deletes all your data.
-Restoring the copy is always safe.
+Keep a private copy of `.env` too: the backup needs the same `TOKEN_ENCRYPTION_KEY` to use the saved Gmail connection.
+
+Restoring the copy is the supported undo. The rollback commands (`npm run migrate:status`, `migrate:rollback:one`,
+`migrate:rollback:batch`, see SETUP section 7) only preview unless you add `--yes`, save a database copy first, and
+refuse under `NODE_ENV=production` without `--allow-production`. On an install whose tables were all created on the
+first start, the last batch is every table: a batch rollback deletes all your data.
 
 ## A11. Security limitations of this free setup
 
@@ -341,3 +351,143 @@ code supports it; the password sign-in stays required either way.
 | `502 ACCESS_PROXY_UNAUTHORIZED` | The API's Access app rejected the service token (wrong ID/secret, expired, or policy). |
 | `401 ACCESS_DENIED` from the API | Laptop `CF_ACCESS_AUD` doesn't match the API application, or clock skew > 60 s. |
 | `503 ACCESS_UNAVAILABLE` | The backend couldn't fetch Access signing keys. |
+
+---
+
+# Part C: Vercel frontend + Railway backend (cloud, laptop can be off)
+
+Implemented in R1.3, **not deployed yet**. Provider terms were checked on 2026-12-23 (Railway Free: no card, $5 of usage a
+month, one 0.5 GB volume, services sleep when idle). Re-check them before you start: free plans change.
+
+```
+Browser ──► https://<project>.vercel.app                (Vercel Hobby: static app)
+              └─ /api/*  → rewrite → Vercel Function api/proxy.js (same code as the Pages Function)
+                   • writes must come from this site (Origin check)
+                   • forwards an allowlist of headers + ONLY the session cookie
+                   • adds X-Proxy-Auth: <shared secret> and X-Proxy-Client-IP (Vercel's x-real-ip)
+                   • 4.5 MB body cap, 55 s timeout, wakes a sleeping backend (GET retried once; writes never)
+                        └─► https://<service>.up.railway.app     (Railway Free, one container)
+                              Express in Docker, as user `node`, HOST=0.0.0.0, PORT from Railway
+                              host check → proxy secret → CSRF → session (same as Part A)
+                              └─► /data  (Railway volume, 0.5 GB): app.db (+WAL), uploads/resumes, sessions.json, backups/
+                              No Ollama. AI_PROVIDER=none, AI_FALLBACK=none.
+```
+
+## C1. What is implemented (in the repository)
+
+| Piece | File | Notes |
+| --- | --- | --- |
+| Backend image | `Dockerfile`, `.dockerignore`, `deploy/docker-entrypoint.sh` | Node 22. No compiler (better-sqlite3 ships Linux binaries, checked at build). Starts as root only to take ownership of the volume, then runs as `node` with `umask 077` and no way to regain privileges. No `.env`, data, tests or frontend in the image. |
+| Persistent data | `DATA_DIR` (`server/src/config/env.js`, `dataDir.js`) | `DATA_DIR=/data` puts the database, WAL files, resumes, `sessions.json` and migration backups on the volume. Paths outside it are refused. Folders `0700`, files `0600`. |
+| AI off | `AI_PROVIDER=none` (`server/src/ai/providers/none.js`) | Nothing contacted. AI features show "AI is turned off on this server" and their manual paths work. `AI_FALLBACK` stays `none`. |
+| Vercel proxy | `api/proxy.js`, `vercel.json` | Reuses `functions/api/[[path]].js`. SPA fallback to `index.html`; `/api/*` rewritten to the function. |
+| Resume limit | 4 MB, server and browser | Keeps a whole upload under Vercel's 4.5 MB request limit. Refused, never truncated. |
+| Backups and checks | `npm run db:backup`, `npm run db:check` | Online backup (safe while running); integrity, migrations, record counts and resume files (counts only). |
+
+## C2. Manual steps (provider setup, not done yet)
+
+Do these yourself; none of them has been done. Use placeholders until you have the real values.
+
+1. **Secrets** (on your computer, once). `npm run auth:hash-password -w server` → `APP_PASSWORD_HASH`;
+   `npm run auth:secret -w server` twice → `SESSION_SECRET` and `PROXY_SHARED_SECRET` (different values);
+   `TOKEN_ENCRYPTION_KEY`: keep the one from your laptop `.env` if you will move your data (C4), otherwise a new one.
+2. **Railway** (free plan, no card): New project → Deploy from your GitHub repo. Railway finds the `Dockerfile`.
+   - Add a **volume** mounted at `/data`.
+   - Keep **one replica** (SQLite allows one writer).
+   - Settings → Networking → generate the `*.up.railway.app` domain (custom domains are not available on Free).
+   - Variables (C3). Do not set a healthcheck path: every API route, `/api/health` included, needs the proxy secret.
+3. **Vercel** (Hobby): New project from the same repo, root directory = repository root (`vercel.json` sets the build).
+   Environment variables `API_ORIGIN` and `PROXY_SHARED_SECRET` (C3), for Production only. Deploy.
+4. **Railway again**: set `CLIENT_ORIGIN` and `GOOGLE_REDIRECT_URI` to the Vercel URL (C3), redeploy.
+5. **Google Cloud Console** (only when you want Gmail): add the authorized redirect URI
+   `https://<project>.vercel.app/api/gmail/oauth/callback`. Scopes are unchanged.
+
+## C3. Environment variables
+
+**Railway (backend)**. Placeholders only; real values go in Railway's Variables page, never in the repository.
+
+| Variable | Value |
+| --- | --- |
+| `NODE_ENV` | `production` (set in the image) |
+| `PORT` | set by Railway; the image defaults to 8080 |
+| `DATA_DIR` | `/data` (set in the image; must match the volume mount) |
+| `APP_PASSWORD_HASH` | from step 1 |
+| `SESSION_SECRET` | from step 1 |
+| `PROXY_SHARED_SECRET` | from step 1 (same value as on Vercel) |
+| `TOKEN_ENCRYPTION_KEY` | 64 hex characters (step 1) |
+| `CLIENT_ORIGIN` | `https://<project>.vercel.app` |
+| `ALLOWED_HOSTS` | `<service>.up.railway.app` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | only when you set up Gmail |
+| `GOOGLE_REDIRECT_URI` | `https://<project>.vercel.app/api/gmail/oauth/callback` |
+| `AI_PROVIDER` / `AI_FALLBACK` | `none` / `none` (set in the image) |
+| `EMAIL_SENDING` | **leave unset** (off). Set `enabled` only when you mean to send real email. |
+
+There is no `ALLOWED_ORIGINS` setting: `CLIENT_ORIGIN` is the one site allowed to make changes.
+
+**Vercel (frontend)**: `API_ORIGIN` = `https://<service>.up.railway.app` and `PROXY_SHARED_SECRET`. Server-side only:
+never name them `VITE_*`, which would put them in the browser bundle.
+
+## C4. Moving your existing data (optional)
+
+Start fresh if you can: sign in, upload your resume again and connect Gmail. To keep your records instead:
+
+1. Stop the app on the laptop.
+2. `npm run db:backup -- --out <folder>`: an online copy of `server/data/app.db` (SQLite backup API, file mode 600).
+3. Copy `server/data/uploads/` next to it.
+4. Keep `.env` privately: the cloud backend needs the **same** `TOKEN_ENCRYPTION_KEY` to use the saved Gmail connection.
+5. Transfer the copy privately (never through the repository, a chat or a public link).
+6. Restore into the volume as `/data/app.db` and `/data/uploads/`, with the service stopped. *How to copy files into
+   a Railway volume (for example with the Railway CLI) has not been verified; confirm it before relying on it.*
+7–8. `npm run db:check` on the restored volume: integrity `ok`, record counts equal to the laptop's, `0 missing` resume
+   files.
+9. Start the service: pending migrations apply on start; `db:check` again.
+10. Sign in, open Settings: Gmail shows connected if the key matched.
+
+This procedure is tested with synthetic data (`server/test/r1Cloud.test.js`). Your laptop database is never changed by it.
+
+## C5. Checks after deploying
+
+| Check | Expected |
+| --- | --- |
+| `https://<service>.up.railway.app/api/health` directly | **401 `PROXY_AUTH_REQUIRED`**. This also proves the container is up. |
+| Same with another `Host` | 403 |
+| `https://<project>.vercel.app` | login screen |
+| Sign in through Vercel; reload; wait 15 min; reload | still signed in (sessions survive sleep and restarts) |
+| Upload a synthetic resume under 4 MB, download it, redeploy Railway, download again | same file |
+| A file over 4 MB | refused with a message |
+| Settings → AI provider | "AI turned off on this server" |
+| Settings → Gmail | sending off |
+| Railway logs | no passwords, secrets, cookies or email addresses |
+
+## C6. Sleep, cold starts and background tasks (Railway Free)
+
+- **Sleep.** Railway Free runs services serverless: after about 5 to 10 minutes without *outbound* traffic the
+  service goes to sleep (whether the process is frozen or stopped is not documented; the app is safe either way), and
+  the next request wakes it. The app makes no outbound traffic when idle (SQLite is a
+  local file, AI is off), so it **will** sleep.
+- **Cold start.** The first request after sleep can take several seconds, and Railway's edge may answer `502` meanwhile.
+  The Vercel proxy retries a GET once after 2 s, and otherwise answers **503 `API_STARTING`** ("try again in a few
+  seconds"). Writes are never retried automatically.
+- **Background tasks do not run while it sleeps.** Job-source checks and cleanup run only while the container is awake;
+  scheduled ones catch up on the next wake. Do not rely on anything running on a schedule.
+- **Interrupted tasks.** On stop the runner gets 10 s to finish the current task, then releases it. If the container is
+  stopped harder, the task's 2-minute lease expires and the next start recovers it:
+  - re-runs only task types marked safe to repeat (job discovery, people discovery);
+  - never beyond their attempt limit;
+  - a stopped process can't write a result for a task it lost.
+
+  A discovery run keeps making outbound requests, so it is unlikely to be put to sleep mid-run; if it is, the run is
+  recovered as above.
+- **Usage allowance.** $5 a month. A container kept awake around the clock uses roughly that on its own (0.5 GB RAM at
+  Railway's listed rates), so let it sleep. When the allowance runs out, Railway stops the service until the next cycle;
+  the volume is kept and nothing is billed without a card.
+
+## C7. Backup, rollback and recovery
+
+- **Backups.** The 0.5 GB volume has no automatic backups on Free. Make your own:
+  - `npm run db:backup` inside the service, or before any migration or restore;
+  - every R1.1 rollback also takes one first;
+  - copy backups off the volume (C4, step 5).
+- **App rollback.** Redeploy the previous deployment in Railway and in Vercel. The volume is untouched. A rollback to
+  an older version whose code predates a migration needs the database restored too (R1.1 commands, SETUP section 7).
+- **Lost volume.** Restore the latest backup copy into a new volume (C4, steps 6 to 10).

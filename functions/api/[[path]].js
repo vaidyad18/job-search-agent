@@ -168,7 +168,27 @@ function upstreamSetCookies(headers) {
   return v ? [v] : [];
 }
 
-export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => fetch(...a), certsFetch = (...a) => fetch(...a), now = () => Date.now() } = {}) {
+/**
+ * Platform options (R1.3; the defaults are the Cloudflare Pages behaviour, unchanged):
+ *   clientIp(request)  the visitor's IP as set by the platform's edge (Pages: CF-Connecting-IP; Vercel: x-real-ip)
+ *   maxBodyBytes       request body cap (Vercel's platform limit is 4.5 MB)
+ *   timeoutMs          give up on the API after this long: 504 API_TIMEOUT, never retried
+ *   coldStart          { retryMs } for a backend that sleeps when idle (Railway): an edge error while it wakes becomes
+ *                      503 API_STARTING, and a GET/HEAD is retried once after retryMs. Writes are never retried.
+ *   unreachableMessage text of the 502 when the API can't be reached
+ */
+export const DEFAULT_PLATFORM = {
+  clientIp: (request) => request.headers.get('cf-connecting-ip'),
+  maxBodyBytes: MAX_BODY_BYTES,
+  timeoutMs: null,
+  coldStart: null,
+  unreachableMessage: 'The API is not reachable right now (is the laptop and tunnel running?)',
+};
+const EDGE_ERROR_STATUSES = new Set([502, 503, 504]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => fetch(...a), certsFetch = (...a) => fetch(...a), now = () => Date.now(), platform = {} } = {}) {
+  const opts = { ...DEFAULT_PLATFORM, ...platform };
   const config = readConfig(env);
   if (!config) return jsonError(503, 'PROXY_NOT_CONFIGURED', 'The API proxy is not configured');
 
@@ -197,7 +217,7 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
   if (session && SESSION_VALUE_RE.test(session)) headers.set('cookie', `${SESSION_COOKIE}=${session}`);
   // Added after filtering, so nothing the client sent can replace them. CF-Connecting-IP is set by Cloudflare's edge
   // (not the browser); the backend uses it only to key the sign-in rate limit, and only with a valid X-Proxy-Auth.
-  const ip = request.headers.get('cf-connecting-ip');
+  const ip = opts.clientIp(request);
   if (config.proxySecret && ip && IP_RE.test(ip)) headers.set('X-Proxy-Client-IP', ip);
   if (config.proxySecret) headers.set('X-Proxy-Auth', config.proxySecret);
   if (config.clientId) {
@@ -207,16 +227,34 @@ export async function proxyRequest(request, env, { fetch: fetchImpl = (...a) => 
 
   let body;
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
+    if (Number(request.headers.get('content-length') || 0) > opts.maxBodyBytes) return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
     body = await request.arrayBuffer();
-    if (body.byteLength > MAX_BODY_BYTES) return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
+    if (body.byteLength > opts.maxBodyBytes) return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
   }
 
+  const send = () => fetchImpl(target.toString(), { method: request.method, headers, body, redirect: 'manual', ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}) });
+  // The app itself always answers errors with JSON; a 502/503/504 that isn't JSON comes from the platform's edge.
+  const edgeError = (res) => EDGE_ERROR_STATUSES.has(res.status) && !(res.headers.get('content-type') || '').includes('application/json');
+  const canRetry = opts.coldStart && SAFE_METHODS.has(request.method);
   let upstream;
-  try {
-    upstream = await fetchImpl(target.toString(), { method: request.method, headers, body, redirect: 'manual' });
-  } catch {
-    return jsonError(502, 'API_UNREACHABLE', 'The API is not reachable right now (is the laptop and tunnel running?)');
+  for (let attempt = 1; ; attempt++) {
+    try {
+      upstream = await send();
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        return jsonError(504, 'API_TIMEOUT', 'The API took too long to answer. Nothing was retried: check whether the action happened before trying again.');
+      }
+      upstream = null;
+    }
+    const failed = !upstream || (opts.coldStart && edgeError(upstream));
+    if (!failed) break;
+    if (canRetry && attempt === 1) {
+      await upstream?.body?.cancel?.().catch(() => {});
+      await sleep(opts.coldStart.retryMs);
+      continue;
+    }
+    if (opts.coldStart) return jsonError(503, 'API_STARTING', 'The API is starting up after being idle. Try again in a few seconds.');
+    return jsonError(502, 'API_UNREACHABLE', opts.unreachableMessage);
   }
 
   const out = new Headers(upstream.headers);

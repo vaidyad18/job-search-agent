@@ -123,8 +123,33 @@ What you get:
 - To start fresh, stop the server and delete `server/data/app.db*`. Migrations recreate it on the next start.
 - **Restore:** stop the server and put the copied `server/data` folder back. Copy all `app.db*` files together (SQLite
   keeps recent writes in `app.db-wal`).
-- **Migrations** run automatically when the server starts. Back up before updating. `npm run migrate:rollback` rolls
-  back the whole last batch, which on most installs is every table: restore a backup instead.
+- **What a backup must contain:** the whole `server/data` folder (`app.db` with any `app.db-wal`/`app.db-shm`,
+  `uploads/` with your resumes, and `sessions.json`, which only keeps you signed in), **and** your `.env`, kept
+  separately and privately: without the same `TOKEN_ENCRYPTION_KEY` the restored Gmail connection can't be used.
+- **Copy files only while the server is stopped.** A plain copy of `app.db` while the server runs can miss recent
+  writes or be inconsistent. `npm run db:backup` (below) takes a safe online copy while it runs, and so does every
+  rollback command.
+- **Cloud backend (Railway):** set `DATA_DIR=/data` (the volume). The database, its WAL files, resumes, `sessions.json`
+  and backups then all live there. See DEPLOYMENT.md Part C, including how to move an existing install.
+- **Migrations** run automatically when the server starts. Back up before updating. Commands (from the repo root):
+
+  | Command | What it does |
+  |---|---|
+  | `npm run migrate` | Applies pending migrations (the server also does this on start). |
+  | `npm run migrate:status` | Lists applied migrations with their batch, pending ones and a leftover lock. Changes nothing. |
+  | `npm run migrate:rollback:one` | Shows the one newest migration it would undo. Add `-- --yes` to undo it. |
+  | `npm run migrate:rollback:batch` | Shows the whole last batch it would undo. Add `-- --yes` to undo it. |
+  | `npm run migrate:rollback` | The original command: the same as `migrate:rollback:batch`, and now also asks for `--yes`. |
+  | `npm run migrate:unlock` | Frees a lock left by a crashed migration run. Changes no table. |
+  | `npm run db:backup` | An online copy of the database in `server/data/backups/` (or `-- --out <folder>`). Safe while the server runs. |
+  | `npm run db:check` | Integrity, migrations, record counts and missing resume files. Read-only; shows counts, never contents. |
+
+  Every rollback first saves a copy of the database in `server/data/backups/` and stops if it can't. With
+  `NODE_ENV=production` a rollback also needs `--allow-production`. Rolling back deletes what the migration added,
+  data included; on most installs the last batch is **every** table. To undo an update, restoring your backup is
+  still the safest way.
+- **If a migration fails** the server does not start. The whole run is one transaction, so nothing is half-applied:
+  fix the cause (or restore the backup) and start again. `migrate:status` shows what is pending.
 - **Gmail tokens** are encrypted with `TOKEN_ENCRYPTION_KEY`. If you lose or change the key, your data is intact but
   Gmail must be connected again.
 
