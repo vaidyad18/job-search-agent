@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { api } from './helpers.js';
+import { getDb } from '../src/db/connection.js';
 import { getAiProvider } from '../src/ai/index.js';
 import { __setGoogleFetch } from '../src/integrations/google.js';
 import { gmailService } from '../src/services/gmail/gmailService.js';
@@ -133,7 +134,7 @@ describe('outreach campaign', () => {
 
     // Follow-up due → effective state
     const due = fus.find((f) => f.status === 'pending');
-    await api.patch(`/api/followups/${due.id}`).send({ due_date: '2020-01-01' });
+    await getDb()('followups').where({ id: due.id }).update({ due_date: '2020-01-01', due_at: '2020-01-01 09:00:00' }); // as if time passed (M8.2: the API refuses past times)
     v = (await api.get(`/api/jobs/${job.id}/campaign`)).body;
     expect(v.contacts.find((c) => c.id === omar.id).effective_state).toBe('followup_due');
     expect(v.stats.followups_due).toBe(1);

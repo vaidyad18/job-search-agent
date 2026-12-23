@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { api } from './helpers.js';
+import { getDb } from '../src/db/connection.js';
 import { getAiProvider } from '../src/ai/index.js';
 import { __setGoogleFetch } from '../src/integrations/google.js';
 import { gmailService } from '../src/services/gmail/gmailService.js';
@@ -103,7 +104,9 @@ describe('follow-ups', () => {
     const o = await linkedinApproved();
     const { body: s } = await api.post(`/api/outreach/${o.id}/status`).send({ status: 'sent' });
     const fid = s.followups[0].id;
-    let res = await api.patch(`/api/followups/${fid}`).send({ due_date: '2020-01-01' });
+    expect((await api.patch(`/api/followups/${fid}`).send({ due_date: '2020-01-01' })).body.error.code).toBe('DUE_IN_PAST'); // M8.2
+    await getDb()('followups').where({ id: fid }).update({ due_date: '2020-01-01', due_at: '2020-01-01 09:00:00' }); // as if time passed (M8.2: the API refuses past times)
+    let res = await api.get(`/api/followups/${fid}`);
     expect(res.body.due_date).toBe('2020-01-01');
     expect((await api.get('/api/followups?due=overdue')).body).toHaveLength(1);
     res = await api.post(`/api/followups/${fid}/mark`).send({ status: 'skipped', reason: 'Not needed' });

@@ -193,6 +193,27 @@ npm test --workspace server -- m8
 ```
 This runs the M8 server suites with an in-memory database and a fake Gmail. No email is sent.
 
+## 11. Follow-up reminders (M8.2)
+**Follow-ups** (`/followups`, also the Follow-ups tab on the Dashboard) lists who to follow up with, and when. It has five sections: **Overdue**, **Today**, **Upcoming**, **Completed** and **Skipped**. The red badge on the Dashboard pill counts the ones overdue or due today.
+
+- **Times:** you pick a date and time in your own time zone. The app stores them in UTC.
+- **After a send:** sending a message schedules its first follow-up automatically, `followup_interval_days` later (Settings).
+- **Actions:**
+  - **Complete:** you followed up some other way.
+  - **Snooze:** 1 day, 3 days or a week.
+  - **Reschedule.**
+  - **Skip:** stops the campaign's automatic follow-ups for that conversation.
+  - **Reopen:** for a completed or skipped follow-up; it needs approving again.
+  - **Open:** write, approve and send, after you confirm.
+- **Contact page:** shows that person's next follow-up and has a **Schedule** button.
+- **Reminders stay in the app:** they appear when you open it or come back to it. No email, browser or push notifications, and no background job.
+- **Nothing is sent automatically** when a follow-up becomes due.
+- **Rejected contacts:** their follow-ups are left out of the reminders.
+
+```bash
+npm test --workspace server -- m8Followups
+```
+
 ## Troubleshooting
 
 | Symptom | Fix |

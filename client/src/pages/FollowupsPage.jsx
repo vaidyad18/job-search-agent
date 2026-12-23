@@ -1,76 +1,46 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { CalendarClock } from 'lucide-react';
+import { X } from 'lucide-react';
 import PageHeader from '../components/layout/PageHeader.jsx';
-import { AsyncBoundary, Badge, Card, EmptyState } from '../components/ui/index.jsx';
+import { Card } from '../components/ui/index.jsx';
 import FollowupEditor from '../components/shared/FollowupEditor.jsx';
-import { useAsync } from '../hooks/useAsync.js';
-import { followupsApi } from '../api/followups.js';
-import { formatDate, humanize } from '../lib/format.js';
-import { cn } from '../lib/cn.js';
+import FollowupBoard from '../components/followups/FollowupBoard.jsx';
+import { notifyFollowupsChanged, sectionOrDefault } from '../lib/followups.js';
 
-const TABS = [
-  { key: 'due', label: 'Due now', params: { status: 'open', due: 'today' } },
-  { key: 'upcoming', label: 'Upcoming', params: { status: 'open', due: 'upcoming' } },
-  { key: 'done', label: 'Done', params: { status: 'done' } },
-];
-const today = () => new Date().toLocaleDateString('en-CA');
+const idParam = (v) => (/^\d+$/.test(v || '') ? Number(v) : undefined);
 
+/** M8.2 follow-up reminders. Filters come from the URL: ?section=&contact_id=&job_id=&channel=&open=<follow-up id>. */
 export default function FollowupsPage() {
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState('due');
-  const t = TABS.find((x) => x.key === tab);
-  const state = useAsync(() => followupsApi.list(t.params), [tab]);
-  const openId = params.get('open') ? Number(params.get('open')) : null;
+  const filters = { contact_id: idParam(params.get('contact_id')), job_id: idParam(params.get('job_id')), channel: ['email', 'linkedin'].includes(params.get('channel')) ? params.get('channel') : undefined };
+  const openId = idParam(params.get('open'));
+  const update = (changes) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) (v == null || v === '' ? next.delete(k) : next.set(k, String(v)));
+    setParams(next, { replace: true });
+  };
 
   return (
     <>
-      <PageHeader title="Follow-ups" description="Nothing is sent automatically. Review, edit and approve each follow-up yourself." />
-      <div className="mb-4 flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
-        {TABS.map((x) => (
-          <button
-            key={x.key}
-            onClick={() => setTab(x.key)}
-            className={cn('-mb-px border-b-2 px-4 py-2 text-sm', tab === x.key ? 'border-indigo-600 font-medium' : 'border-transparent text-zinc-500 hover:text-zinc-800')}
-          >
-            {x.label}
+      <PageHeader title="Follow-ups" description="Reminders for who to follow up with, and when. Nothing is sent automatically: you review, approve and send each one yourself." />
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <label className="flex items-center gap-2 text-zinc-500">
+          Channel
+          <select className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200" value={filters.channel || ''} onChange={(e) => update({ channel: e.target.value })} aria-label="Filter by channel">
+            <option value="">All</option>
+            <option value="email">Email</option>
+            <option value="linkedin">LinkedIn</option>
+          </select>
+        </label>
+        {(filters.contact_id || filters.job_id) && (
+          <button onClick={() => update({ contact_id: null, job_id: null })} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+            {filters.contact_id ? 'One contact' : 'One job'} <X className="size-3" aria-label="Clear filter" />
           </button>
-        ))}
+        )}
       </div>
-      <Card>
-        <AsyncBoundary state={state}>
-          {(list) =>
-            list.length === 0 ? (
-              <EmptyState icon={CalendarClock} title={tab === 'due' ? 'Nothing due' : tab === 'upcoming' ? 'Nothing upcoming' : 'No completed follow-ups'} description="A follow-up is scheduled automatically when you send a message." />
-            ) : (
-              <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {list.map((f) => {
-                  const overdue = f.due_date < today() && ['pending', 'drafted', 'approved'].includes(f.status);
-                  return (
-                    <li key={f.id}>
-                      <button onClick={() => setParams({ open: f.id })} className="flex w-full items-center justify-between gap-4 px-5 py-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                        <div>
-                          <div className="text-sm font-medium">
-                            {f.contact_name} <span className="font-normal text-zinc-500">· #{f.sequence_no}</span>
-                          </div>
-                          <div className="text-xs text-zinc-500">
-                            {f.job_title} at {f.company_name} · {f.channel === 'email' ? 'Email' : 'LinkedIn'}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className={overdue ? 'font-medium text-red-600' : 'text-zinc-500'}>{overdue ? 'Overdue · ' : ''}{formatDate(f.due_date)}</span>
-                          <Badge tone={f.status === 'approved' ? 'indigo' : f.status === 'drafted' ? 'blue' : 'gray'}>{humanize(f.status)}</Badge>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )
-          }
-        </AsyncBoundary>
+      <Card className="overflow-hidden">
+        <FollowupBoard key={JSON.stringify(filters)} initialSection={sectionOrDefault(params.get('section'))} filters={filters} onSectionChange={(section) => update({ section })} onOpen={(id) => update({ open: id })} />
       </Card>
-      {openId && <FollowupEditor id={openId} onClose={() => setParams({})} onChanged={state.reload} />}
+      {openId && <FollowupEditor id={openId} onClose={() => update({ open: null })} onChanged={notifyFollowupsChanged} />}
     </>
   );
 }

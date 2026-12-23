@@ -332,8 +332,11 @@ describe('M8.1 migration', () => {
     const before = await snapshot();
     const tl = (await contactTimeline(a.contact.id, '?limit=100')).body.items;
     expect(await indexNames()).toHaveLength(5);
+    const downTo019 = async () => {
+      while ((await db()('knex_migrations').where({ name: NAME })).length) await db().migrate.down();
+    };
     for (let cycle = 0; cycle < 2; cycle++) {
-      await db().migrate.down();
+      await downTo019();
       expect(await indexNames()).toEqual([]);
       expect(await snapshot()).toEqual(before);
       await db().migrate.latest();
@@ -347,7 +350,7 @@ describe('M8.1 migration', () => {
 
   it('stops with a useful error, changing nothing, if an outreach already has two "sent" events', async () => {
     const { o } = await approvedEmail();
-    await db().migrate.down();
+    while ((await db()('knex_migrations').where({ name: NAME })).length) await db().migrate.down();
     expect((await db()('knex_migrations').where({ name: NAME })).length).toBe(0);
     await outreachRepository.addEvent(o.id, 'sent', {});
     await outreachRepository.addEvent(o.id, 'sent', {});

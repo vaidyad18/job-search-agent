@@ -67,7 +67,9 @@ async function sync(cc, job) {
     for (const o of [cur.state === 'referral_sent' ? lo : eo].filter((x) => x && SENT.includes(x.status))) {
       const fus = await followupRepository.forOutreach(o.id);
       const sentFus = fus.filter((f) => f.kind === 'followup' && ['sent', 'completed'].includes(f.status));
-      if (!fus.some((f) => OPEN_FU.includes(f.status)) && sentFus.length < max_followups && o.status === 'sent') {
+      // M8.2: a follow-up you skipped ends the automatic sequence for this thread (you can still schedule one yourself).
+      const stopped = fus.some((f) => f.status === 'skipped');
+      if (!stopped && !fus.some((f) => OPEN_FU.includes(f.status)) && sentFus.length < max_followups && o.status === 'sent') {
         const last = [o.sent_at, ...fus.map((f) => f.completed_at)].filter(Boolean).sort().at(-1);
         const base = last ? new Date(String(last).replace(' ', 'T') + 'Z') : new Date();
         base.setDate(base.getDate() + followup_interval_days);

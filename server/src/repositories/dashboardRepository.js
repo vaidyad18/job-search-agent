@@ -45,7 +45,8 @@ export const dashboardRepository = {
       n(inRange(outreach().where('o.status', 'replied'), 'o.replied_at').count({ n: '*' }).first()),
       n(inRange(db('interviews as i').whereIn('i.application_id', apps().select('a.id')), 'i.scheduled_at').count({ n: '*' }).first()),
       n(inRange(apps().where('a.status', 'offer'), 'a.updated_at').count({ n: '*' }).first()),
-      n(db('followups as fu').whereIn('fu.status', OPEN_FU).where('fu.due_date', '<=', db.raw("date('now','localtime')")).whereIn('fu.outreach_id', outreach().select('o.id')).count({ n: '*' }).first()),
+      // M8.2: due = overdue or due before the end of today in your time zone (same rule as the follow-ups badge); rejected people are left out.
+      n(db('followups as fu').join('outreach as fo', 'fo.id', 'fu.outreach_id').join('contacts as fk', 'fk.id', 'fo.contact_id').whereNot('fk.review_status', 'rejected').whereIn('fu.status', OPEN_FU).where('fu.due_at', '<', f.dueBefore ?? db.raw("datetime('now', 'localtime', 'start of day', '+1 day', 'utc')")).whereIn('fu.outreach_id', outreach().select('o.id')).count({ n: '*' }).first()),
       n(inRange(outreach().join('contacts as k', 'k.id', 'o.contact_id').whereIn('k.role_category', ['recruiter', 'talent_acquisition']).whereIn('o.status', AFTER_SEND), 'o.sent_at').countDistinct({ n: 'o.contact_id' }).first()),
       inRange(apps(), 'a.created_at').select('a.status').count({ n: '*' }).groupBy('a.status'),
       inRange(outreach(), 'o.created_at').select('o.status').count({ n: '*' }).groupBy('o.status'),

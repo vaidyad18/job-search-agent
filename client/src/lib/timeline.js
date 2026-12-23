@@ -2,7 +2,7 @@
  * M8.1 outreach history: display rules for timeline entries from the server. The server decides what each entry is
  * and sends only an allowlist of fields; this module picks icons, tones and day groups, and merges pages.
  */
-import { CheckCircle2, CircleDashed, Clock, FilePen, HelpCircle, MailCheck, MailX, MessageSquareReply, Send, ShieldCheck, ThumbsDown, UserCheck, XCircle } from 'lucide-react';
+import { CalendarClock, CalendarX, CheckCircle2, CircleDashed, Clock, RotateCcw, FilePen, HelpCircle, MailCheck, MailX, MessageSquareReply, Send, ShieldCheck, ThumbsDown, UserCheck, XCircle } from 'lucide-react';
 
 /** Icon per entry type. Unknown types fall back to a neutral icon. */
 export const TYPE_ICONS = {
@@ -19,6 +19,9 @@ export const TYPE_ICONS = {
   marked_sent: Send,
   connection_accepted: UserCheck,
   followup_recorded: Send,
+  followup_scheduled: CalendarClock,
+  followup_skipped: CalendarX,
+  followup_reopened: RotateCcw,
   response_recorded: MessageSquareReply,
   no_response_recorded: Clock,
   marked_unsuccessful: XCircle,
@@ -43,6 +46,9 @@ export const OUTCOMES = {
   unsuccessful: { label: 'Unsuccessful', tone: 'red' },
   not_interested: { label: 'Not interested', tone: 'red' },
   closed: { label: 'Closed', tone: 'gray' },
+  scheduled: { label: 'Scheduled', tone: 'indigo' },
+  skipped: { label: 'Skipped', tone: 'gray' },
+  reopened: { label: 'Reopened', tone: 'indigo' },
 };
 export const outcomeDisplay = (outcome) => OUTCOMES[outcome] || (outcome ? { label: String(outcome).replace(/_/g, ' '), tone: 'gray' } : null);
 

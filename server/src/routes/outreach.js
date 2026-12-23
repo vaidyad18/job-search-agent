@@ -7,6 +7,7 @@ import { TONES } from '../ai/prompts/outreach.js';
 import { outreachService } from '../services/outreach/outreachService.js';
 import { sendService } from '../services/gmail/sendService.js';
 import { followupService } from '../services/followups/followupService.js';
+import { dueAt, timeZone } from '../schemas/followups.js';
 
 const router = Router();
 const listQuery = z.object({
@@ -55,8 +56,9 @@ router.post('/:id/emails/resolve', validate({ params: idParam, body: z.object({ 
 router.post('/:id/status', validate({ params: idParam, body: z.object({ status: z.enum(['sent', 'replied', 'no_response', 'unsuccessful']), note: optStr(500) }) }), async (req, res) =>
   res.json(await outreachService.setStatus(req.valid.params.id, req.valid.body))
 );
-router.post('/:id/followups', validate({ params: idParam, body: z.object({ due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }) }), async (req, res) => {
-  await followupService.schedule(req.valid.params.id, req.valid.body);
+router.post('/:id/followups', validate({ params: idParam, body: z.object({ due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), due_at: dueAt.optional(), tz: timeZone.optional() }) }), async (req, res) => {
+  // Your own scheduling (M8.2: shown in the outreach history; must be in the future).
+  await followupService.schedule(req.valid.params.id, { ...req.valid.body, source: 'you' });
   res.status(201).json(await outreachService.get(req.valid.params.id));
 });
 router.delete('/:id', validate({ params: idParam }), async (req, res) => {

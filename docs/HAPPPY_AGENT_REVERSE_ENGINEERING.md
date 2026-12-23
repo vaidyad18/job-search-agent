@@ -1112,6 +1112,70 @@ All of these use synthetic data, an in-memory database and a fake Gmail.
 - Rank orders entries in the same second by logical stage, not by wall-clock order across tables.
 - The timeline shows what the app recorded. It does not read Gmail, so a reply is shown only once you record it.
 
+### M8.2 Follow-up scheduling and reminders (implemented 2026-12-22)
+Follow-ups now have an exact due time, and the app shows reminders for them. Reminders are in-app only. Nothing is ever sent because a follow-up is due: you still open it, write or generate it, approve it, and send it after confirming.
+
+**Data model** (migration `20261224000020_followup_due_at.js`):
+- `followups.due_at` is a UTC timestamp, stored like every other time (`YYYY-MM-DD HH:MM:SS`), with an index on `(status, due_at)`.
+- Existing rows are backfilled to 09:00 server time on their `due_date`.
+- `due_date` is kept and written alongside `due_at`, as the day in your time zone, so older queries and `outreach.next_followup_at` still work.
+- Rolling back drops the column and the index and keeps every record.
+
+**Times and time zones** (`server/src/services/followups/schedule.js`):
+- The browser sends its IANA time zone (`tz`) and ISO times with an offset.
+- The server works out "today" in that zone with a DST-safe conversion. An unknown or missing zone falls back to the server's zone.
+- Times you choose must be in the future (a minute of leeway) and at most 5 years ahead.
+- A date-only value means 09:00 local time on that day; a date before today is refused.
+- Automatic scheduling (after a send) is due `followup_interval_days` later, at the same time of day.
+
+**Sections:**
+- **Overdue:** open (pending, drafted, approved), due before now.
+- **Today:** open, due between now and the end of your local day.
+- **Upcoming:** open, due later.
+- **Completed:** sent or completed.
+- **Skipped.**
+- Open sections are ordered oldest first; done sections newest first. Paging is by keyset on `(time, id)`.
+- Follow-ups for contacts you rejected are left out of the open sections, the counts, the badge and the dashboard count. The contact's own card still lists them, marked.
+
+**Rules:**
+- One open follow-up per thread. Scheduling again returns the open one unchanged.
+- Reschedule and snooze move the same record. Setting the same time again changes nothing and writes no event.
+- Complete, skip, reschedule and snooze need an open follow-up; on a completed or skipped one they are refused with 409. "Reopen" is the only way back.
+- Reopen works only for completed or skipped follow-ups, never sent ones. The conversation must still be sent or waiting for a reply, the contact not rejected, and no other follow-up open. A reopened follow-up is `pending`, or `drafted` if it has text, so it needs approving again.
+- A follow-up you skipped ends the campaign's automatic follow-ups for that thread. You can still schedule one yourself.
+- Deleting a contact removes their outreach and follow-ups (foreign-key cascade). A contact with sent emails can't be deleted, only rejected.
+
+**Timeline (keeps M8.1's ownership and de-duplication):**
+- Shown at rank 60: `followup_scheduled` only when you scheduled it (`payload.source = 'you'`), `followup_skipped` and `followup_reopened`.
+- Automatic scheduling (`source = 'app'`, or no source before M8.2), `followup_rescheduled` and `followup_snoozed` are recorded but not shown.
+- Skip reasons are never shown.
+
+**API (sign-in, CSRF on writes, zod, the global rate limit):**
+- `GET /api/followups?section=overdue|today|upcoming|completed|skipped|open&tz&contact_id&job_id&channel&cursor&limit` returns `{ section, items, next_cursor }`. Items have listed fields only: no subject, body, address, skip reason or Gmail ids. Without `section`, the older list is unchanged.
+- `GET /api/followups/summary?tz&contact_id&job_id` returns `{ overdue, today, upcoming, completed, skipped, due }`.
+- `PATCH /api/followups/:id` takes `{ due_at, tz }` (or the older `due_date`).
+- `POST /api/followups/:id/snooze` takes `{ days: 1–30 }` or `{ until }`.
+- `POST /api/followups/:id/reopen` takes `{ due_at? }`.
+- `POST /api/outreach/:id/followups` takes `{ due_at, tz }`.
+- `GET /api/dashboard/summary` accepts `tz` for its "follow-ups due" count.
+
+**Client:**
+- The Follow-ups page (`/followups`, filters in the URL) and the dashboard's Follow-ups tab share `FollowupBoard`. It has five sections with counts and these actions: Open (the existing editor), Complete, Snooze (1 day, 3 days, 1 week), Reschedule, Skip, Reopen, History (the contact's outreach history) and Job.
+- `ScheduleDialog` takes a local date and time and blocks past times.
+- The contact page has a Follow-ups card: the next one, the others, Schedule, and a link to all of them.
+- The Dashboard pill in the top bar shows a badge with the number overdue or due today.
+- The badge and the lists refresh when the app opens, when you return to the window, and after any follow-up change. There is no polling, background job, browser notification, email or push.
+
+**Tests:**
+- `server/test/m8Followups.test.js` (23): time-zone conversion across UTC−8, UTC and +5:30 and a DST change; validation; automatic and manual scheduling; sections by time zone with a pinned clock; done sections; row fields and excluded sensitive data; filters and paging; the dashboard count; reschedule, snooze, complete, skip and reopen, including repeats; the campaign stopping after a skip; rejected and deleted contacts; no Gmail call from anything here; sign-in and CSRF; and the migration.
+- `client/src/components/followups/__tests__/followups.test.jsx` (13).
+- Updated: `followups.test.js` and `campaign.test.js` now set past due times in the database, because the API refuses them. The suites that roll back by count have one more step.
+
+**Known limitations:**
+- Due status is worked out when you look. Nothing happens at the due time itself.
+- Times you pick are converted to UTC by your browser, so a time that doesn't exist on a DST change day is adjusted by the browser. The server converts local times itself only for 09:00 (date-only values) and for day boundaries. If a boundary falls in a skipped hour, it uses the hour before.
+- Times are to the minute in the UI and to the second in the database.
+
 
 ---
 

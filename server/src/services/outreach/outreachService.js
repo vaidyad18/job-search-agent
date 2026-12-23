@@ -196,7 +196,7 @@ export const outreachService = {
 };
 
 // ---- Manual status tracking (LinkedIn sends, replies, outcomes) ------------------------------
-import { addDays as _addDays } from '../../repositories/followupRepository.js';
+import { resolveDue } from '../followups/schedule.js';
 import { syncNextDue } from '../followups/followupService.js';
 
 const TRANSITIONS = {
@@ -223,7 +223,7 @@ outreachService.setStatus = async function setStatus(id, { status, note }, { sou
     await outreachRepository.update(id, patch, trx);
     // A connection note gets no message follow-up (you can't message until they accept); campaigns track acceptance instead.
     if (status === 'sent' && o.message_type !== 'linkedin_connection') {
-      await followupRepository.create({ outreach_id: id, sequence_no: await followupRepository.nextSequence(id, trx), due_date: _addDays(followup_interval_days), status: 'pending' }, trx);
+      await followupRepository.create({ outreach_id: id, sequence_no: await followupRepository.nextSequence(id, trx), ...resolveDue({ fallbackDays: followup_interval_days }), status: 'pending' }, trx);
     }
     // A reply or a final outcome closes any open follow-ups.
     if (['replied', 'unsuccessful'].includes(status)) await followupRepository.closeOpen(id, 'skipped', trx);

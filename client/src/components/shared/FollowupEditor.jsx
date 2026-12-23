@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Check, Copy, ExternalLink, Send, SkipForward, Sparkles, CheckCheck, AlertTriangle } from 'lucide-react';
+import { Check, Copy, ExternalLink, Send, SkipForward, Sparkles, CheckCheck, AlertTriangle, CalendarClock, RotateCcw } from 'lucide-react';
 import { AsyncBoundary, Badge, Button, Field } from '../ui/index.jsx';
 import Modal from './Modal.jsx';
 import { useAsync } from '../../hooks/useAsync.js';
@@ -9,8 +9,11 @@ import { followupsApi } from '../../api/followups.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { formatDate, humanize } from '../../lib/format.js';
 import { cn } from '../../lib/cn.js';
+import ScheduleDialog from '../followups/ScheduleDialog.jsx';
+import { browserTimeZone, formatDue, relativeDue } from '../../lib/followups.js';
 
-const today = () => new Date().toLocaleDateString('en-CA');
+/** A stored UTC time ("YYYY-MM-DD HH:MM:SS") → ISO. */
+const isoOf = (t) => (t ? `${String(t).replace(' ', 'T')}Z` : null);
 
 /**
  * Follow-up editor (modal): preview, edit, generate/regenerate, resolve flags, approve, send via Gmail after an explicit
@@ -25,6 +28,7 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
   const [subject, setSubject] = useState('');
   const [busy, setBusy] = useState(null);
   const [confirmSend, setConfirmSend] = useState(false);
+  const [scheduling, setScheduling] = useState(null); // 'reschedule' | 'reopen'
   useEffect(() => {
     if (f) {
       setBody(f.body || '');
@@ -57,9 +61,19 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Badge tone={f.status === 'approved' ? 'indigo' : 'gray'}>{humanize(f.status)}</Badge>
-              <span className="text-zinc-500">Due {formatDate(f.due_date)}</span>
+              <span className="text-zinc-500">
+                Due {f.due_at ? formatDue(isoOf(f.due_at)) : formatDate(f.due_date)}
+                {open && f.due_at && ` (${relativeDue(isoOf(f.due_at))})`}
+              </span>
               {open && (
-                <input type="date" className="input ml-auto w-auto py-1 text-xs" value={f.due_date} min={today()} onChange={(e) => act('date', () => followupsApi.update(id, { due_date: e.target.value }), 'Rescheduled')} aria-label="Reschedule" />
+                <Button size="sm" variant="ghost" icon={CalendarClock} className="ml-auto" onClick={() => setScheduling('reschedule')}>
+                  Reschedule
+                </Button>
+              )}
+              {['completed', 'skipped'].includes(f.status) && (
+                <Button size="sm" variant="ghost" icon={RotateCcw} className="ml-auto" onClick={() => setScheduling('reopen')}>
+                  Reopen
+                </Button>
               )}
             </div>
             {f.channel === 'email' && f.body && (
@@ -174,6 +188,19 @@ export default function FollowupEditor({ id, onClose, onChanged }) {
           </div>
         )}
       </AsyncBoundary>
+      <ScheduleDialog
+        open={!!scheduling}
+        onClose={() => setScheduling(null)}
+        title={scheduling === 'reopen' ? 'Reopen follow-up' : 'Reschedule follow-up'}
+        initial={isoOf(f?.due_at)}
+        confirmLabel={scheduling === 'reopen' ? 'Reopen' : 'Reschedule'}
+        onConfirm={async (iso) => {
+          const r = scheduling === 'reopen' ? await followupsApi.reopen(id, iso, browserTimeZone()) : await followupsApi.reschedule(id, iso, browserTimeZone());
+          state.setData(r);
+          onChanged();
+          toast.success(scheduling === 'reopen' ? 'Reopened' : 'Rescheduled');
+        }}
+      />
     </Modal>
   );
 }

@@ -25,6 +25,9 @@ export const OUTREACH_EVENT_RANK = {
   marked_sent_manually: 40,
   followup_sent: 60, // LinkedIn only: an email follow-up's send is owned by its email_messages row
   followup_completed: 60,
+  followup_scheduled: 60, // M8.2: only when you scheduled it yourself (payload.source = 'you')
+  followup_skipped: 60, // M8.2: only you skip (a reply closes follow-ups without an event)
+  followup_reopened: 60, // M8.2
   marked_replied: 70,
   marked_no_response: 70,
   marked_unsuccessful: 70,
@@ -59,7 +62,8 @@ export const MIRRORS = {
 };
 /** Internal or noisy: claim text, scheduling (a later milestone), drafting of follow-ups, skipped follow-ups. */
 export const INTERNAL = {
-  outreach: ['claim_dismissed', 'followup_scheduled', 'followup_drafted', 'followup_skipped'],
+  // M8.2: automatic scheduling (source 'app', or no source before M8.2), reschedules and snoozes are recorded but not shown.
+  outreach: ['claim_dismissed', 'followup_drafted', 'followup_rescheduled', 'followup_snoozed'],
   campaign: ['referral_drafted'],
 };
 
@@ -100,6 +104,12 @@ export function describe(row) {
         return { type: 'followup_recorded', label: `${followupNoun(row.fu_kind)} sent`, outcome: 'sent' };
       case 'followup_completed':
         return { type: 'followup_recorded', label: `${followupNoun(row.fu_kind)} handled`, outcome: 'completed' };
+      case 'followup_scheduled':
+        return { type: 'followup_scheduled', label: `${followupNoun(row.fu_kind)} scheduled`, outcome: 'scheduled' };
+      case 'followup_skipped':
+        return { type: 'followup_skipped', label: `${followupNoun(row.fu_kind)} skipped`, outcome: 'skipped' };
+      case 'followup_reopened':
+        return { type: 'followup_reopened', label: `${followupNoun(row.fu_kind)} reopened`, outcome: 'reopened' };
       case 'marked_replied':
         return { type: 'response_recorded', label: 'Reply recorded', outcome: 'replied' };
       case 'marked_no_response':

@@ -93,8 +93,8 @@ describe('dashboard page', () => {
     expect(text(render('/dashboard?section=replies'))).toContain("Replies aren't read from your inbox: Gmail is connected with permission to send only.");
   });
 
-  it('the follow-ups section has Due now / Upcoming / Done', () => {
+  it('the follow-ups section has the M8.2 sections: Overdue / Today / Upcoming / Completed / Skipped', () => {
     const t = text(render('/dashboard?section=followups'));
-    for (const l of ['Due now', 'Upcoming', 'Done']) expect(t).toContain(l);
+    for (const l of ['Overdue', 'Today', 'Upcoming', 'Completed', 'Skipped', 'Open the full list', 'Nothing is sent automatically']) expect(t).toContain(l);
   });
 });

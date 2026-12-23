@@ -4,6 +4,7 @@ import { validate } from '../middleware/validate.js';
 import { optStr } from '../schemas/common.js';
 import { APPLICATION_STATUSES, OUTREACH_STATUSES, CHANNELS } from '../db/enums.js';
 import { dashboardService } from '../services/dashboard/dashboardService.js';
+import { timeZone } from '../schemas/followups.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const query = z.object({
@@ -14,6 +15,7 @@ const query = z.object({
   channel: z.enum(CHANNELS).optional(),
   from: date.optional(),
   to: date.optional(),
+  tz: timeZone.optional(), // M8.2: your time zone, for "follow-ups due today"
 });
 
 const router = Router();
