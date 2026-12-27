@@ -31,6 +31,7 @@ import { createTaskRegistry } from '../src/tasks/registry.js';
 import { createTaskRunner } from '../src/tasks/runner.js';
 import { registerPeopleDiscoveryTasks } from '../src/tasks/handlers/peopleDiscovery.js';
 import { createPeopleRunService } from '../src/services/discovery/peopleRunService.js';
+import { withHistory } from './profileHelpers.js';
 
 const db = () => getDb();
 const LOCAL = 'http://localhost:5173';
@@ -58,7 +59,7 @@ function fakeNet({ onSearch = null } = {}) {
       if (onSearch) await onSearch(calls.searches);
       const { q } = JSON.parse(opts.body);
       if (!q.startsWith('site:linkedin.com/in')) return json({ organic: [] });
-      return json({ organic: calls.searches === 1 ? PEOPLE.map((p) => ({ title: `${p.name} - ${p.title} - Acme | LinkedIn`, link: `https://www.linkedin.com/in/${p.slug}`, snippet: `${p.title} at Acme · Bengaluru` })) : [] });
+      return json({ organic: calls.searches === 1 ? PEOPLE.map((p) => withHistory({ title: `${p.name} - ${p.title} - Acme | LinkedIn`, link: `https://www.linkedin.com/in/${p.slug}`, snippet: `${p.title} at Acme · Bengaluru` })) : [] });
     }
     if (url.endsWith('/robots.txt')) return new Response('', { status: 404 });
     return new Response('nf', { status: 404 });

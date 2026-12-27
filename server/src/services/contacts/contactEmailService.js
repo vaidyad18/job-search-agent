@@ -22,6 +22,8 @@ import { suppressions } from './evidence.js';
  * Results:
  *  - a found email is stored as data_provider evidence, at most Public (Inferred for a pattern guess); it never becomes
  *    Verified or User-confirmed and never replaces an email you confirmed or a stronger one;
+ *  - the check a provider includes with a found email is kept as that address's deliverability (no second charge), only
+ *    when that address is the one shown and has no result yet;
  *  - deliverability is written only to email_deliverability*; it never changes email_status, sendability, identity,
  *    employment or relevance.
  *
@@ -66,6 +68,9 @@ export function createContactEmailService({ usage = defaultUsage, adapters = EMA
       if (!contact.email) problems.push('This contact has no email address to check.');
       sends = { email: contact.email ?? null };
     }
+    const checked = action === 'verify_email' && contact.email && contact.email_deliverability_checked_at && contact.email_deliverability !== 'unknown'
+      ? `Already checked on ${new Date(contact.email_deliverability_checked_at).toISOString().slice(0, 10)} by ${PROVIDERS[contact.email_deliverability_provider]?.label || 'a provider'}: ${contact.email_deliverability}. Checking again may cost credits. `
+      : '';
     const current = contact.email ? { email: contact.email, email_status: contact.email_status } : null;
     return {
       provider,
@@ -83,7 +88,7 @@ export function createContactEmailService({ usage = defaultUsage, adapters = EMA
       result_note:
         action === 'find_email'
           ? `A found email is stored as Public (or Inferred if ${p.label} only guessed it from a pattern) with ${p.label} as its source. It can’t be used for sending until you confirm it${current ? ', and it won’t replace the email already shown' : ''}.`
-          : 'The result is shown next to the email only. It never makes an email sendable or changes its status; only your confirmation does.',
+          : `${checked}The result is shown next to the email only. It never makes an email sendable or changes its status; only your confirmation does.`,
     };
   }
 
@@ -94,6 +99,7 @@ export function createContactEmailService({ usage = defaultUsage, adapters = EMA
     if (pv.blocked_reason === 'no_key') throw new AppError(403, pv.message, { code: 'PROVIDER_NOT_CONFIGURED' });
     if (pv.blocked_reason === 'no_consent') throw new AppError(403, pv.message, { code: 'PROVIDER_CONSENT_REQUIRED' });
     if (pv.blocked_reason === 'budget_exhausted') throw new AppError(409, pv.message, { code: 'PROVIDER_BUDGET_EXHAUSTED' });
+    if (pv.blocked_reason === 'not_in_plan') throw new AppError(403, pv.message, { code: 'PROVIDER_ACTION_UNAVAILABLE' });
     if (pv.blocked_reason === 'missing_details') throw new AppError(422, pv.message, { code: 'CONTACT_DETAILS_MISSING' });
     return pv;
   }
@@ -143,8 +149,16 @@ export function createContactEmailService({ usage = defaultUsage, adapters = EMA
       );
       await contactRepository.update(contactId, { email_searched_at: getDb().fn.now() });
       const shown = 'email' in changed ? 'shown' : 'alternative';
-      await audit(contactId, 'provider_find_email', { provider, outcome: 'found', stored_as: observation.email_status, shown, credits: adapter.findCost(result) });
-      return { outcome: 'found', provider, label, stored_as: observation.email_status, shown, contact: await contactService.get(contactId) };
+      // The provider already verified this address as part of the search: keep that result instead of paying for it again.
+      let deliverability = null;
+      if (result.verification) {
+        const n = await getDb()('contacts')
+          .where({ id: contactId, email: result.email, email_deliverability: 'unknown' })
+          .update({ email_deliverability: result.verification.result, email_deliverability_checked_at: now().toISOString(), email_deliverability_provider: provider });
+        if (n === 1) deliverability = result.verification.result;
+      }
+      await audit(contactId, 'provider_find_email', { provider, outcome: 'found', stored_as: observation.email_status, shown, ...(deliverability ? { deliverability } : {}), credits: adapter.findCost(result) });
+      return { outcome: 'found', provider, label, stored_as: observation.email_status, shown, deliverability, contact: await contactService.get(contactId) };
     },
 
     async checkDeliverability(contactId, { provider, confirm }) {

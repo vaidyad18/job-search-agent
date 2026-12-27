@@ -8,6 +8,8 @@ import { requestJson } from '../../utils/http.js';
  * findEmail sends the first name, last name and company domain. Hunter charges 1 credit when it finds an email,
  * nothing otherwise. Its status claim maps to verified_public / public_unverified / inferred, and since M7.1 a data
  * provider's result is stored as at most public_unverified (never sendable without your confirmation).
+ * The found address comes already verified by Hunter (included in that credit): `verification` holds the result, so the
+ * same address needn't be paid for again with verifyEmail.
  *
  * verifyEmail sends the email address only: 0.5 credit, nothing when the result is "unknown". Hunter statuses:
  * valid → deliverable; invalid → undeliverable; accept_all / webmail / disposable → risky; unknown → unknown.
@@ -24,7 +26,9 @@ export const hunter = {
     if (!d?.email) return null;
     const sources = (d.sources || []).map((s) => s.uri).filter(Boolean);
     const status = sources.length && d.verification?.status === 'valid' ? 'verified_public' : sources.length ? 'public_unverified' : 'inferred';
-    return { email: String(d.email).toLowerCase(), email_status: status, source_url: sources[0] || null, score: d.score ?? null };
+    const raw = String(d.verification?.status || '').toLowerCase();
+    const verification = VERIFY[raw] && raw !== 'unknown' ? { result: VERIFY[raw], provider_status: raw } : null;
+    return { email: String(d.email).toLowerCase(), email_status: status, source_url: sources[0] || null, score: d.score ?? null, verification };
   },
   findCost: (r) => (r?.email ? 1 : 0),
   async verifyEmail(email) {

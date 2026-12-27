@@ -92,6 +92,8 @@ const schema = z.object({
   HUNTER_API_KEY: optional,
   TOMBA_API_KEY: optional,
   TOMBA_API_SECRET: optional,
+  /** Tomba's Free plan lists no verifications: "on" only if your plan includes them. */
+  TOMBA_VERIFICATION: z.enum(['on', 'off']).default('off'),
   // Headless-browser fallback for job pages that only render with JavaScript (see services/jobs/browserRender.js).
   // "auto": used only when static extraction finds no usable job details. "off": never. Tests default to "off".
   BROWSER_RENDERING: z.enum(['auto', 'off']).optional(),

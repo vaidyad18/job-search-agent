@@ -26,6 +26,7 @@ import { createPeopleRunService } from '../src/services/discovery/peopleRunServi
 import { createTaskRegistry } from '../src/tasks/registry.js';
 import { createTaskRunner } from '../src/tasks/runner.js';
 import { registerPeopleDiscoveryTasks } from '../src/tasks/handlers/peopleDiscovery.js';
+import { withHistory } from './profileHelpers.js';
 
 const db = () => getDb();
 const LOCAL = 'http://localhost:5173';
@@ -38,7 +39,7 @@ const api = {
 };
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const silent = { info() {}, warn() {}, error() {}, debug() {}, child() { return silent; } };
-const li = (title, slug, snippet = '') => ({ title, link: `https://www.linkedin.com/in/${slug}`, snippet });
+const li = (title, slug, snippet = '') => withHistory({ title, link: `https://www.linkedin.com/in/${slug}`, snippet });
 const ACME = { name: 'Acme', domain: 'acme.com' };
 
 const PAYMENTS_JD = `About the role
@@ -457,14 +458,14 @@ describe('budget and consent safeguards', () => {
     __setSearchProvider('tavily');
     __setSearchConfigured(true);
     await api.patch('/api/settings').send({ provider_budgets: { tavily: 2 }, hunter_consent: true, tomba_consent: true, ai_contact_consent: true });
-    const net = fakeNet({ tavily: () => [{ title: 'Priya Rao - Engineering Manager - Acme | LinkedIn', url: 'https://www.linkedin.com/in/priya-rao', content: 'Engineering Manager at Acme' }] });
+    const net = fakeNet({ tavily: () => [withHistory({ title: 'Priya Rao - Engineering Manager - Acme | LinkedIn', url: 'https://www.linkedin.com/in/priya-rao', content: 'Engineering Manager at Acme' })] });
     __setHttpTestDoubles({ fetch: net });
     getAiProvider().configured = true;
     const job = await makeJob();
     const run = (await api.post(`/api/jobs/${job.id}/people/runs`).send({ sources: ['job_posting', 'linkedin_search', 'email_search'] })).body.run;
     await runner2().runOnce();
     expect(net.calls.tavily).toHaveLength(2);
-    expect(net.calls.tavily[0]).toBe('"Engineering Manager" "Acme" "Payments Platform" "Bengaluru"'); // site: goes to include_domains
+    expect(net.calls.tavily[0]).toBe('Engineering Manager at Acme (acme.com), Payments Platform, Bengaluru'); // site: goes to include_domains
     expect(net.calls.serper).toEqual([]); // no switch to another provider
     expect(net.calls.hunter).toEqual([]);
     expect(net.calls.tomba).toEqual([]);

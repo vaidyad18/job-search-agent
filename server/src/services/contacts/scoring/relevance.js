@@ -63,7 +63,8 @@ const SENIORITY_TABLE = {
   manager: { director: 15, lead: 15, senior: 8, peer: 5, junior: 3 },
   senior: { lead: 15, director: 12, senior: 12, peer: 8, junior: 4 },
   mid: { lead: 13, director: 8, senior: 15, peer: 15, junior: 10 },
-  junior: { lead: 12, director: 6, senior: 12, peer: 15, junior: 15 },
+  // Managers and leads just above senior engineers: they hire or refer. A peer on the very team still beats a manager elsewhere.
+  junior: { lead: 14, director: 6, senior: 12, peer: 15, junior: 15 },
 };
 const SENIORITY_WHY = {
   lead: 'leads or manages the team this level reports into',

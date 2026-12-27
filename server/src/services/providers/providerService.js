@@ -54,7 +54,8 @@ export function createProviderService({ usage = defaultUsage } = {}) {
       if (p.kind === 'email') {
         out.actions = Object.fromEntries(
           Object.entries(p.cost).map(([action, cost]) => {
-            const b = blockFor(cost);
+            const off = p.actionOff?.(action);
+            const b = blockFor(cost) || (off ? { reason: 'not_in_plan', message: off } : null);
             return [action, { cost, available: !b, blocked_reason: b?.reason ?? null, message: b?.message ?? null }];
           })
         );

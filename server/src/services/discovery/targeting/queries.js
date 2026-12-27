@@ -53,6 +53,37 @@ export function dedupeQueries(qs) {
   });
 }
 
+/** Role searches that find whoever hires or refers for an engineering job, best first; used to fill a short plan. */
+const PROFILE_ROLES = ['Engineering Manager', 'Engineering Lead', 'Senior Software Engineer', 'Lead Software Engineer'];
+export const PROFILE_QUERY_TARGET = 6;
+
+/**
+ * Plain-language profile queries for a search engine that matches meaning, not operators (Tavily), e.g.
+ *   site:linkedin.com/in Senior Software Engineer at Apna (apna.co)
+ * The website tells companies with a common name apart. About six are enough: each returns up to 20 full profiles.
+ * Order: a target role in the team, the top role, a recruiter (if included), the other target roles, then fill.
+ */
+export function profileQueries(company, targeting = null) {
+  const name = String(company.name).replace(/["()]/g, ' ').replace(/\s+/g, ' ').trim();
+  const at = `at ${name}${company.domain ? ` (${company.domain})` : ''}`;
+  const roles = targeting?.roles?.length ? targeting.roles : PROFILE_ROLES.slice(0, 3);
+  const recruiters = targeting?.include?.recruiters !== false;
+  const places = targeting?.location_mode === 'filter' ? targetPlaces(targeting) : [];
+  const inPlace = places.length ? `, ${places.join(' or ')}` : '';
+  const Q = (role, ctx = '') => `site:linkedin.com/in ${role} ${at}${ctx ? `, ${ctx}` : ''}${inPlace}`;
+  const qs = [];
+  for (const ctx of targetContexts(targeting)) qs.push(Q(roles[0], ctx));
+  qs.push(Q(roles[0]));
+  if (recruiters) qs.push(Q('Talent Acquisition'));
+  for (const role of roles.slice(1)) qs.push(Q(role));
+  if (targeting?.include?.executives) qs.push(Q('CTO'));
+  if (targeting?.include?.hr_generalists) qs.push(Q('HR Business Partner'));
+  const fill = [recruiters && 'Technical Recruiter', ...PROFILE_ROLES].filter(Boolean).map((r) => Q(r));
+  const planned = dedupeQueries(qs);
+  for (const q of fill) if (planned.length < PROFILE_QUERY_TARGET && !planned.some((x) => key(x) === key(q))) planned.push(q);
+  return planned;
+}
+
 /** LinkedIn (search-snippet) queries from the targeting. */
 export function linkedinTargetedQueries(company, targeting) {
   const c = quote(company.name);

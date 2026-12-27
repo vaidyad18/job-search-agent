@@ -21,6 +21,7 @@ import { registerPeopleDiscoveryTasks } from '../src/tasks/handlers/peopleDiscov
 import { createPeopleRunService, PEOPLE_TASK, INTERACTIVE_STALE_MS } from '../src/services/discovery/peopleRunService.js';
 import { PEOPLE_DISCOVERY_CAP } from '../src/services/discovery/runCore.js';
 import { taskRepository } from '../src/repositories/taskRepository.js';
+import { withHistory } from './profileHelpers.js';
 
 const db = () => getDb();
 // This file starts many runs: its own app with a high run limit (the limit itself is tested below).
@@ -38,7 +39,7 @@ const json = (b, status = 200) => new Response(JSON.stringify(b), { status, head
 const FIRST = ['Asha', 'Bilal', 'Chen', 'Divya', 'Elena', 'Farid', 'Gita', 'Hugo'];
 const LAST = ['Rao', 'Khan', 'Mehta', 'Iyer', 'Lopez', 'Nair', 'Shah', 'Bose', 'Kapoor', 'Menon'];
 const person = (i) => ({ name: `${FIRST[i % FIRST.length]} ${LAST[Math.floor(i / FIRST.length)]}`, slug: `p-${i}` });
-const li = (p, title = 'Senior Software Engineer') => ({ title: `${p.name} - ${title} - Acme | LinkedIn`, link: `https://www.linkedin.com/in/${p.slug}`, snippet: `${title} at Acme` });
+const li = (p, title = 'Senior Software Engineer') => withHistory({ title: `${p.name} - ${title} - Acme | LinkedIn`, link: `https://www.linkedin.com/in/${p.slug}`, snippet: `${title} at Acme` });
 
 /**
  * Fake network: each LinkedIn search query returns the next `perQuery` people of `pool` (so a run sees pool.length

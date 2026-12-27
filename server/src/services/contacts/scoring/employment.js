@@ -1,4 +1,5 @@
 import { isTeamInbox, independenceKey } from './identity.js';
+import { readProfileEvidence, sameCompany } from '../profileEvidence.js';
 
 /**
  * Current-employment status (M7.5): does this person work at the company now?
@@ -9,8 +10,12 @@ import { isTeamInbox, independenceKey } from './identity.js';
  *                    says otherwise; or you marked them as having left
  *   unknown          no usable evidence (historical evidence only, or last seen too long ago)
  *
+ * A dated "Present" job read from the person's own LinkedIn work history (profileEvidence.js) is stronger than a snippet
+ * that merely mentions the company, and replaces an older snippet of the same profile: up to 75% on its own, 80% with
+ * other sources. Search text can still be out of date, so it never reaches a company page's confidence.
+ *
  * Recency is judged from when the app last observed each source. A search-engine snippet can be months old when it
- * is fetched, so a snippet alone never gives more than 60% confidence, and one not seen in the last 180 days gives
+ * is fetched, so a snippet that only mentions the company never gives more than 60% confidence, and one not seen in the last 180 days gives
  * less; after a year it is "unknown". Your own mark always wins: newer automated evidence is listed next to it, never
  * applied over it. Job relevance, identity confidence and email trust are never inputs.
  */
@@ -77,19 +82,28 @@ function automated({ contact, observations, sources, companyName, now }) {
     const cur = seen.get(o.source_id) || { t: 0, historical: true };
     seen.set(o.source_id, { t: Math.max(cur.t, t), historical: cur.historical && !!o.backfilled });
   }
-  const facts = [];
+  let facts = [];
   for (const s of sources) {
     if (s.source_type === 'manual' || s.origin === 'user' || s.origin === 'inferred') continue;
     const when = seen.get(s.id);
     const t = when?.t ?? (s.retrieved_at ? new Date(s.retrieved_at).getTime() : null);
     if (!t) continue;
     const text = `${s.evidence_snippet || ''}`;
+    const profile = s.origin === 'search_snippet' ? readProfileEvidence(text) : null;
+    if (profile) {
+      const here = sameCompany(profile.company, { name: companyName }) || mentions(profile.company, companyName);
+      facts.push({ t, former: false, other: null, current: here, companyPage: false, profile, url: s.source_url, key: independenceKey(s), search: true, historical: when ? when.historical : false });
+      continue;
+    }
     const companyPage = s.origin === 'company_controlled';
     const former = saysFormer(text, companyName);
     const other = !former ? otherEmployer(text, companyName) : null;
     const current = !former && !other && (companyPage || mentions(text, companyName));
-    facts.push({ t, former, other, current, companyPage, key: independenceKey(s), search: s.origin === 'search_snippet' || s.source_type === 'search_api', historical: when ? when.historical : false });
+    facts.push({ t, former, other, current, companyPage, url: s.source_url, key: independenceKey(s), search: s.origin === 'search_snippet' || s.source_type === 'search_api', historical: when ? when.historical : false });
   }
+  // A profile's own work history replaces older, looser text about the same profile.
+  const profiles = facts.filter((f) => f.profile);
+  facts = facts.filter((f) => f.profile || !profiles.some((p) => p.url === f.url && p.t >= f.t));
   // The person's own title may say it ("Former Engineering Manager at Acme").
   const title = observations.find((o) => o.state === 'active' && o.field === 'designation' && o.normalized_value === fold(contact.designation || '').trim());
   if (contact.designation && /\b(former|ex-|previously)\b/i.test(contact.designation) && title?.source_id) {
@@ -122,6 +136,7 @@ function automated({ contact, observations, sources, companyName, now }) {
   const ageDays = Math.floor((now.getTime() - lastCurrent) / DAY);
   const companySeen = current.filter((f) => f.companyPage).reduce((m, f) => Math.max(m, f.t), 0);
   const companyAge = companySeen ? Math.floor((now.getTime() - companySeen) / DAY) : null;
+  const profileSeen = current.some((f) => f.profile && now.getTime() - f.t <= 180 * DAY);
   let confidence;
   if (companyAge !== null && companyAge <= 180) {
     confidence = 85;
@@ -129,6 +144,10 @@ function automated({ contact, observations, sources, companyName, now }) {
   } else if (companyAge !== null && companyAge <= 365) {
     confidence = 70;
     reasons.push(`Named on a company page ${companyAge} days ago`);
+  } else if (profileSeen && ageDays <= 180) {
+    confidence = 75;
+    const p = current.filter((f) => f.profile).sort((a, b) => b.t - a.t)[0].profile;
+    reasons.push(`Their LinkedIn work history lists a current job there: ${p.title} at ${p.company} (${p.dates}); read from a search result, last seen ${ageDays} day(s) ago, and can be out of date`);
   } else if (ageDays <= 180) {
     confidence = 55;
     reasons.push(`Seen at the company ${ageDays} day(s) ago in a ${current.some((f) => f.search) ? 'search result' : 'public source'}; such text can be out of date`);
@@ -138,12 +157,12 @@ function automated({ contact, observations, sources, companyName, now }) {
   }
   const agreeing = new Set(current.map((f) => f.key)).size; // repeats and pages of the same site count once
   if (agreeing > 1) {
-    confidence = Math.min(companyAge !== null && companyAge <= 180 ? 95 : 60, confidence + 5 * (agreeing - 1));
+    confidence = Math.min(companyAge !== null && companyAge <= 180 ? 95 : profileSeen ? 80 : 60, confidence + 5 * (agreeing - 1));
     reasons.push(`${agreeing} independent sources place them at the company`);
   }
   if (lastFormer) reasons.push(`An older source (${dayStr(lastFormer)}) called them a former employee`);
   if (lastOther) reasons.push(`An older source (${dayStr(lastOther)}) named another employer`);
   if (lastFormer || lastOther) confidence = Math.min(confidence, 45);
-  if (!current.some((f) => f.companyPage)) confidence = Math.min(confidence, 60); // a snippet alone is never proof
+  if (!current.some((f) => f.companyPage)) confidence = Math.min(confidence, profileSeen ? 80 : 60); // search text alone is never proof
   return { status: 'current', confidence, reasons, latest: latestAny };
 }

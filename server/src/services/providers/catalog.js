@@ -4,12 +4,13 @@ import { env } from '../../config/env.js';
  * Paid / metered providers (M7.3). Static facts only: no keys, no network.
  *
  * Budgets are monthly, in the provider's own credits, counted per calendar month in UTC (see providerUsage.js). The
- * defaults stay below the providers' free tiers as checked on 2026-12-22 (re-check your own plan):
+ * defaults stay within the providers' free tiers as checked on 2026-12-26 (re-check your own plan):
  *  - Tavily: 1,000 credits a month free; a basic search costs 1 credit → default budget 900 (D2).
- *  - Hunter: 50 credits a month free; Email Finder 1 credit only when an email is found, Email Verifier 0.5 credit,
+ *  - Hunter: 50 credits a month free; Email Finder 1 credit only when an email is found (its verification included), Email Verifier 0.5 credit,
  *    nothing for "not found" or an "unknown" verification → default budget 50.
- *  - Tomba: 25 search credits per 30 days free (verifications have a separate allowance) → default budget 25, shared by
- *    finding and verifying (conservative).
+ *  - Tomba: 25 searches per 30 days free (at most 5 a day) → default budget 25. Verifications are a separate allowance that
+ *    the Free plan doesn't list, so checking an address with Tomba is off unless you set TOMBA_VERIFICATION=on for a paid
+ *    plan; it then counts against the same budget here (conservative).
  *  - Serper and Brave: usage is tracked; no default budget (their free credits are not a monthly allowance). Set one in
  *    Settings to enforce it.
  */
@@ -74,6 +75,11 @@ export const PROVIDERS = Object.freeze({
     keyEnv: ['TOMBA_API_KEY', 'TOMBA_API_SECRET'],
     consentKey: 'tomba_consent',
     cost: { find_email: 1, verify_email: 1 },
+    // An action the plan may not include: why it is off, or null when it is available.
+    actionOff: (action) =>
+      action === 'verify_email' && !(keyOverride && 'tomba_verification' in keyOverride ? keyOverride.tomba_verification : env.TOMBA_VERIFICATION === 'on')
+        ? 'Tomba’s Free plan lists no verifications. Use Hunter to check this address, or set TOMBA_VERIFICATION=on if your Tomba plan includes them.'
+        : null,
     sends: 'Find email: the person’s first and last name and the company’s domain. Check deliverability: the email address only.',
     keyConfigured: () => keyConfigured('tomba', () => !!(env.TOMBA_API_KEY && env.TOMBA_API_SECRET)),
   },

@@ -4,6 +4,7 @@ import { __setHttpTestDoubles } from '../src/utils/http.js';
 import { __setSearchConfigured } from '../src/integrations/search/index.js';
 import { getAiProvider } from '../src/ai/index.js';
 import { companyEmails, emailMatchesName, nameForEmail, emailsNearName } from '../src/services/discovery/emailFinder.js';
+import { withHistory } from './profileHelpers.js';
 
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const html = (b) => new Response(b, { headers: { 'content-type': 'text/html' } });
@@ -144,7 +145,7 @@ describe('email discovery without Hunter', () => {
 
   it('email search runs after people discovery so it can look up the people just found', async () => {
     const SERP = (q) => {
-      if (q.startsWith('site:linkedin.com/in "Engineering Manager"')) return [{ title: 'Omar Haddad - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/omar-h', snippet: 'Engineering Manager at Acme' }];
+      if (q.startsWith('site:linkedin.com/in "Engineering Manager"')) return [withHistory({ title: 'Omar Haddad - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/omar-h', snippet: 'Engineering Manager at Acme' })];
       if (q.includes('"Omar Haddad"')) return [{ title: 'Acme blog', link: 'https://acme.com/blog/team', snippet: 'Written by Omar Haddad (ohaddad@acme.com)' }];
       return [];
     };
@@ -159,7 +160,7 @@ describe('email discovery without Hunter', () => {
   });
 
   it('records a reason for contacts no email step looked at', async () => {
-    __setHttpTestDoubles({ fetch: fakeNet({ serp: (q) => (q.includes('"Engineering Manager"') ? [{ title: 'Li Wei - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/li-wei', snippet: 'Acme' }] : []) }) });
+    __setHttpTestDoubles({ fetch: fakeNet({ serp: (q) => (q.includes('"Engineering Manager"') ? [withHistory({ title: 'Li Wei - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/li-wei', snippet: 'Acme' })] : []) }) });
     const { body: job } = await api.post('/api/jobs').send({ title: 'Backend Engineer', description: JD, company: { name: 'Acme', website: 'https://acme.com' }, job_url: 'https://acme.com/jobs/9' });
     const res = await api.post(`/api/jobs/${job.id}/discover`).send({ sources: ['linkedin_search'] });
     expect(res.body.contacts.linked[0].email_search_note).toMatch(/Email search not run/);

@@ -1,12 +1,20 @@
 import { search, searchErrorNote } from '../../../integrations/search/index.js';
-import { normalizeLinkedInProfile, normalizeCompanyName } from '../../../utils/normalize.js';
+import { normalizeLinkedInProfile, normalizePersonName } from '../../../utils/normalize.js';
+import { containsPhrase } from '../../matching/scorer.js';
+import { profileEvidence } from '../../contacts/profileEvidence.js';
+import { classifyLevel, ROLE_REASON } from '../../contacts/roles.js';
+import { parseProfile, currentEmployment, mainCompanyPage, REJECTIONS } from '../profileParser.js';
 import { CATEGORY_ROLE } from '../targeting/extract.js';
-import { linkedinTargetedQueries, placeTerm, dedupeQueries } from '../targeting/queries.js';
+import { linkedinTargetedQueries, placeTerm, dedupeQueries, profileQueries } from '../targeting/queries.js';
 
 /**
  * Publicly indexed LinkedIn profiles found through a web search API.
- * Only the search engine's result title/snippet is used; linkedin.com is never requested,
+ * Only the text the search engine returns is used; linkedin.com is never requested,
  * no login/session is used, and nothing on LinkedIn is automated.
+ *
+ * A person is kept only when their own work history shows a current, dated job at exactly this company
+ * (../profileParser.js). A mention of the company in a post, a headline or a past job is not enough. That needs the full
+ * profile text, which Tavily returns; Serper and Brave return short excerpts, so few people can be confirmed with them.
  */
 // Ordered by outreach priority: managers → leads → senior → SDE II → area engineers → SDE I.
 const ROLE_QUERIES = [
@@ -41,43 +49,87 @@ function legacyQueries(job, company) {
   return qs;
 }
 
-const NAME_RE = /^[\p{L}][\p{L}'.-]+(?:\s+[\p{L}][\p{L}'.-]*){1,3}$/u;
-const nrm = (s) => normalizeCompanyName(s);
+const ENGINEERING = new Set(['engineering_manager', 'hiring_manager', 'tech_lead', 'engineering_director', 'senior_engineer', 'engineer_ii', 'engineer', 'engineer_i']);
+const TECH_WORD = /\b(tech(nical|nology)?|engineer(ing)?|software|developer|development|sde|swe|backend|frontend|full[- ]?stack|platform|devops|data|mobile|android|ios|qa|quality|architect)\b/i;
+const NOT_SOFTWARE = /\b(maintenance|mechanical|civil|electrical|production|field|service|sales|structural|process) (engineer|technician)\b/i;
+const NOT_TECH_TEAM = /\b(recruit\w*|staffing|talent|hr|human resources?|sales|marketing|operations|customer|support)\b/i;
 
-/** Parse "Jane Doe - Engineering Manager - Acme | LinkedIn" + snippet into a candidate (or null). */
-export function parseLinkedInResult(item, company) {
-  const profile = normalizeLinkedInProfile(item.url);
+/** Is this role useful for an engineering job? A bare "Team Lead" counts only if the profile says it is a technical one. */
+function relevantRole(title, profile, targetRoles) {
+  if (targetRoles.some((r) => containsPhrase(title, r))) return true;
+  const level = classifyLevel(title);
+  if (level === 'other' || NOT_SOFTWARE.test(title)) return false;
+  if (level === 'tech_lead' && !TECH_WORD.test(title)) {
+    const about = [profile.headline, profile.function_hint].filter(Boolean).join(' | ');
+    return TECH_WORD.test(about) && !NOT_TECH_TEAM.test(`${title} ${about}`);
+  }
+  return true;
+}
+
+/**
+ * One search result → { candidate } or { reason } (a key of REJECTIONS), or null when it isn't a profile.
+ * Every field comes from the profile text; the role is the one listed for the current job, never the headline's.
+ */
+export function assessProfile(item, company, { job = {}, targeting = null, keepAllRoles = false } = {}) {
+  const profile = parseProfile(item);
   if (!profile) return null;
-  const title = item.title.replace(/\s*[|·-]\s*LinkedIn\s*$/i, '').trim();
-  const parts = title.split(/\s+[-–—|]\s+/).map((p) => p.trim()).filter(Boolean);
-  const name = parts[0]?.replace(/,.*$/, '').replace(/\s*\(.*?\)\s*/g, ' ').trim();
-  if (!name || !NAME_RE.test(name) || /\d/.test(name)) return null;
-  const cn = nrm(company.name);
-  if (!cn || nrm(name).includes(cn)) return null;
+  if (!profile.full_name) return { reason: 'no_name' };
+  const e = currentEmployment(profile, company);
+  if (!e.ok) return { reason: e.reason };
+  const title = e.job.title.slice(0, 120);
+  // Without a title we can read as engineering, the job itself decides: only engineering jobs filter by role.
+  if (!keepAllRoles && ENGINEERING.has(classifyLevel(job.title || 'engineer')) && !relevantRole(title, profile, targeting?.roles || [])) return { reason: 'role_not_relevant' };
+  const level = classifyLevel(title);
+  return {
+    candidate: {
+      full_name: profile.full_name,
+      designation: title,
+      linkedin_url: profile.linkedin_url,
+      location: profile.location,
+      level,
+      company_page: e.job.company_page,
+      start: e.job.start.text,
+      evidence: profileEvidence({ name: profile.full_name, title, company: e.job.company, start: e.job.start.text, companyPage: e.job.company_page }),
+      notes: `Matched because their LinkedIn work history lists a current job at ${e.job.company}: ${title}, since ${e.job.start.text}. ${ROLE_REASON[level]}. Read from a search result, so it can be out of date: check the profile before writing.`,
+    },
+  };
+}
 
-  const text = `${title} ${item.snippet}`;
-  const lowerText = text.toLowerCase();
-  // Current-company association: company must be named, and not only as a former employer.
-  if (!nrm(text).includes(cn)) return null;
-  const at = lowerText.indexOf(company.name.toLowerCase());
-  if (at >= 0 && /\b(former(ly)?|ex-|ex |previously|past|alumni|alumnus)\b[^.]{0,25}$/.test(lowerText.slice(Math.max(0, at - 30), at))) return null;
+// A profile can come back in several versions (older and newer copies). One that shows they left or work elsewhere beats
+// one that shows a current job; a copy that merely lacks the details does not.
+const CONTRADICTS = new Set(['past_job', 'newer_job_elsewhere', 'headline_conflict', 'other_company']);
+export function mergeVerdicts(a, b) {
+  if (!a) return b;
+  const weight = (v) => (v.candidate ? 2 : CONTRADICTS.has(v.reason) ? 3 : 1);
+  return weight(b) > weight(a) ? b : a;
+}
 
-  // "Engineering Manager - Acme" or "Engineering Manager at Acme"
-  let designation = null;
-  for (const p of parts.slice(1)) {
-    const [before, after] = p.split(/\s+(?:at|@)\s+/i);
-    if (after && nrm(after).includes(cn) && before.length < 120) {
-      designation = before.trim();
-      break;
-    }
-    if (!designation && !nrm(p).includes(cn) && p.length < 120) designation = p;
-  }
-  if (!designation) {
-    const m = item.snippet.match(/([A-Z][A-Za-z ,/&()-]{3,80}?)\s+(?:at|@)\s+/);
-    if (m && nrm(item.snippet.slice(m.index, m.index + m[0].length + company.name.length + 2)).includes(cn)) designation = m[1].trim();
-  }
-  const loc = item.snippet.match(/Location:\s*([^·|\n]{2,60})/i)?.[1]?.trim() || null;
-  return { full_name: name, designation, linkedin_url: item.url.split('?')[0], location: loc, evidence: text.slice(0, 400) };
+// Who comes first when a run finds more people than a job may hold: a share for each group, then everyone else in order.
+const GROUPS = [
+  { levels: ['hiring_manager', 'engineering_manager', 'tech_lead'], share: 9 },
+  { levels: ['senior_engineer'], share: 8 },
+  { levels: ['recruiter', 'talent_acquisition'], share: 5 },
+  { levels: ['engineer_ii', 'engineer'], share: 0 },
+  { levels: ['engineering_director'], share: 0 },
+  { levels: ['engineer_i'], share: 0 },
+];
+export function prioritize(people) {
+  const groupOf = (p) => {
+    const i = GROUPS.findIndex((g) => g.levels.includes(p.level));
+    return i < 0 ? GROUPS.length : i;
+  };
+  const groups = Array.from({ length: GROUPS.length + 1 }, (_, i) => people.filter((p) => groupOf(p) === i));
+  return [...groups.flatMap((g, i) => g.slice(0, GROUPS[i]?.share ?? 0)), ...groups.flatMap((g, i) => g.slice(GROUPS[i]?.share ?? 0))];
+}
+
+const sameJob = (c) => `${normalizePersonName(c.full_name)}|${c.designation.toLowerCase()}|${c.start}`;
+
+/** A country Tavily can prefer, when the job or its target locations name one. */
+const COUNTRIES = { india: 'india', usa: 'united states', us: 'united states', 'united states': 'united states', uk: 'united kingdom', 'united kingdom': 'united kingdom', canada: 'canada', germany: 'germany', singapore: 'singapore', australia: 'australia', ireland: 'ireland', netherlands: 'netherlands', france: 'france' };
+export function searchCountry(job, targeting) {
+  const places = (targeting?.locations || []).filter((l) => l.kind !== 'remote').map((l) => l.name);
+  const found = new Set((places.length ? places : [job?.location]).filter(Boolean).map((p) => COUNTRIES[String(p).split(',').pop().trim().toLowerCase()] || null));
+  return found.size === 1 ? [...found][0] : null;
 }
 
 export default {
@@ -86,34 +138,45 @@ export default {
   needsSearch: true,
   async discover({ job, company, options = {} }) {
     if (!search.configured()) return { candidates: [], notes: ['No search provider configured — set SEARCH_PROVIDER and an API key to find public LinkedIn profiles'] };
-    const queries = buildQueries(job, company, options.targeting || null);
-    const { results, errors, skipped } = await search.many(queries, { num: 10 });
+    const targeting = options.targeting || null;
+    const fullText = search.provider() === 'tavily';
+    const queries = fullText ? profileQueries(company, targeting) : buildQueries(job, company, targeting);
+    const { results, errors, skipped } = await search.many(queries, fullText ? { num: 20, raw: true, country: searchCountry(job, targeting) } : { num: 10 });
     const notes = [`Ran ${results.length} ${search.provider()} quer${results.length === 1 ? 'y' : 'ies'}`];
     for (const e of errors) notes.push(searchErrorNote(e));
     if (skipped) notes.push(`${skipped} queries skipped (SEARCH_MAX_QUERIES limit)`);
 
-    const seen = new Set();
-    const candidates = [];
-    let dropped = 0;
-    for (const { query, items } of results) {
+    const verdicts = new Map();
+    for (const { items } of results) {
       for (const item of items) {
-        const p = parseLinkedInResult(item, company);
-        if (!p) {
-          if (normalizeLinkedInProfile(item.url)) dropped++;
-          continue;
-        }
-        const key = normalizeLinkedInProfile(p.linkedin_url);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        candidates.push({
-          ...p,
-          confidence: 0.6,
-          notes: `Public LinkedIn profile found via ${search.provider()} search (snippet may be out of date).`,
-          source: { type: 'search_api', origin: 'search_snippet', url: p.linkedin_url, evidence: `Search: ${query} → ${p.evidence}`, fields: ['full_name', p.designation && 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
-        });
+        const v = assessProfile(item, company, { job, targeting, keepAllRoles: !!options.include_excluded });
+        if (!v) continue;
+        const key = normalizeLinkedInProfile(item.url);
+        verdicts.set(key, mergeVerdicts(verdicts.get(key), v));
       }
     }
-    if (dropped) notes.push(`${dropped} profile result(s) ignored (no clear current association with ${company.name}, or no valid name)`);
+    const main = mainCompanyPage([...verdicts.values()].map((v) => v.candidate?.company_page));
+    const rejected = {};
+    const people = [];
+    const jobs = new Set(); // name + current job: the same person with a second profile
+    for (const v of verdicts.values()) {
+      const page = v.candidate?.company_page;
+      const reason = v.reason || (main && page && page !== main && !/\/\d+$/.test(page) ? 'other_company_page' : null) || (jobs.has(sameJob(v.candidate)) ? 'second_profile' : null);
+      if (reason) rejected[reason] = (rejected[reason] || 0) + 1;
+      else {
+        jobs.add(sameJob(v.candidate));
+        people.push(v.candidate);
+      }
+    }
+    const candidates = prioritize(people).map(({ level, company_page, start, evidence, ...p }) => ({
+      ...p,
+      confidence: 0.75,
+      source: { type: 'search_api', origin: 'search_snippet', url: p.linkedin_url, evidence, fields: ['full_name', 'designation', 'linkedin_url', p.location && 'location'].filter(Boolean) },
+    }));
+    const dropped = Object.values(rejected).reduce((a, b) => a + b, 0);
+    if (verdicts.size) notes.push(`${candidates.length} of ${verdicts.size} profile(s) list a current job at ${company.name} in a relevant role`);
+    if (dropped) notes.push(`${dropped} profile(s) not added: ${Object.entries(rejected).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${n} ${REJECTIONS[r]}`).join('; ')}`);
+    if (!fullText && rejected.no_history) notes.push(`${search.provider()} returns only short excerpts, so current jobs often can't be confirmed; Tavily returns the full profile text`);
     return { candidates, notes, partial: errors.length > 0 };
   },
 };
