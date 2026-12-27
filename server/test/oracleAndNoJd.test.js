@@ -10,6 +10,7 @@ import { extractJsonLdJob } from '../src/services/jobs/jsonld.js';
 import { checkClaims } from '../src/services/outreach/guardrail.js';
 import { buildFacts } from '../src/ai/prompts/outreach.js';
 import { seedOutreach, goodDraft } from './outreachHelpers.js';
+import { withHistory } from './profileHelpers.js';
 
 const FIX = new URL('./fixtures/oracle/', import.meta.url);
 const CUMMINS_HTML = fs.readFileSync(new URL('cummins-jobs-rendered.html', FIX), 'utf8');
@@ -334,8 +335,8 @@ describe('discovery without a JD', () => {
   it('searches by company and role, prioritising managers, leads and recruiters', async () => {
     __setSearchConfigured(true);
     const serp = (q) => {
-      if (q.includes('"Engineering Manager"')) return [{ title: 'Asha Iyer - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/asha-iyer', snippet: 'Engineering Manager at Acme' }];
-      if (q.includes('"Technical Recruiter"')) return [{ title: 'Neha Rao - Technical Recruiter - Acme | LinkedIn', link: 'https://www.linkedin.com/in/neha-rao', snippet: 'Technical Recruiter at Acme, hiring software engineers' }];
+      if (q.includes('"Engineering Manager"')) return [withHistory({ title: 'Asha Iyer - Engineering Manager - Acme | LinkedIn', link: 'https://www.linkedin.com/in/asha-iyer', snippet: 'Engineering Manager at Acme' })];
+      if (q.includes('"Technical Recruiter"')) return [withHistory({ title: 'Neha Rao - Technical Recruiter - Acme | LinkedIn', link: 'https://www.linkedin.com/in/neha-rao', snippet: 'Technical Recruiter at Acme, hiring software engineers' })];
       return [];
     };
     const net = fakeNet({}, serp);

@@ -12,7 +12,7 @@ if (env.SEARCH_PROVIDER_REMOVED) logger.warn(REMOVED_PROVIDER_MESSAGE);
 /**
  * Web search providers (all optional, configured by env). Each returns [{ title, url, snippet }].
  * Used to find PUBLICLY INDEXED pages (e.g. LinkedIn profiles shown in search results).
- * We read only the search engine's result title/snippet — LinkedIn itself is never fetched.
+ * We read only the text the search engine returns — LinkedIn itself is never fetched.
  * To add a provider: implement search(query, { num }) and register it in PROVIDERS.
  *
  * M7.3: every query to a paid provider is metered (services/providers/providerUsage.js): its credit is reserved against
@@ -25,12 +25,20 @@ const siteOf = (q) => q.match(/\bsite:(\S+)/)?.[1] ?? null;
 
 const PROVIDERS = {
   // Basic depth: 1 credit per search (advanced would be 2). Raw page content doesn't change the cost.
-  tavily: async (q, { num, raw }) => {
+  tavily: async (q, { num, raw, country }) => {
     const site = siteOf(q);
     const data = await requestJson('https://api.tavily.com/search', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.TAVILY_API_KEY}` },
-      body: { query: q.replace(/\bsite:\S+/, '').trim(), max_results: num, search_depth: 'basic', ...(raw ? { include_raw_content: true } : {}), ...(site ? { include_domains: [site.replace(/\/.*$/, '')] } : {}) },
+      body: {
+        query: q.replace(/\bsite:\S+/, '').trim(),
+        max_results: num,
+        search_depth: 'basic',
+        ...(raw ? { include_raw_content: true } : {}),
+        // A path is kept (linkedin.com/in): Tavily then returns profiles only, not posts, jobs or company pages.
+        ...(site ? { include_domains: [site] } : {}),
+        ...(country ? { country } : {}),
+      },
       retries: 0,
     });
     const items = (data?.results || [])
@@ -67,8 +75,8 @@ export const search = {
   provider: () => providerName(),
   configured: () => isConfigured(),
 
-  /** Options: num (max results), raw (ask for full page text where the provider supports it — Tavily). */
-  async query(q, { num = 10, raw = false } = {}) {
+  /** Options: num (max results), raw (full page text) and country (prefer results from there) where the provider supports them (Tavily). */
+  async query(q, { num = 10, raw = false, country = null } = {}) {
     if (!isConfigured()) throw new AppError(400, 'No search provider configured. Set SEARCH_PROVIDER and its API key in .env (see docs/SETUP.md).', { code: 'SEARCH_NOT_CONFIGURED' });
     const wait = lastCall + MIN_INTERVAL_MS - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -76,7 +84,7 @@ export const search = {
     const provider = PROVIDERS[providerName()];
     if (!provider) throw new AppError(400, `Search provider "${providerName()}" is not available.`, { code: 'SEARCH_NOT_CONFIGURED' });
     const name = providerName();
-    const call = () => provider(q, { num, raw });
+    const call = () => provider(q, { num, raw, country });
     const out = METERED[name] ? await providerUsage.metered(name, { max: 1, purpose: 'search' }, call, { costOf: (r) => r?.credits ?? 1 }) : await call();
     return out.items.filter((r) => r?.url && r?.title).map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.snippet || ''), content: r.content || null }));
   },

@@ -628,6 +628,7 @@ All routes are under `/api`, return JSON, and require `X-Requested-With: job-age
 | `SEARCH_MAX_QUERIES` (12), `EMAIL_SEARCH_MAX_QUERIES` (16), `EMAIL_SEARCH_MAX_CONTACTS` (12) | Per-run limits |
 | `GITHUB_TOKEN` | Higher GitHub rate limit |
 | `HUNTER_API_KEY`, `TOMBA_API_KEY` + `TOMBA_API_SECRET` | Optional email finders |
+| `TOMBA_VERIFICATION` (`off`) | `on` only if your Tomba plan includes verifications |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Gmail OAuth |
 | `HOST`, `PORT`, `CLIENT_ORIGIN` | Binding and CORS (`CLIENT_ORIGIN=http://localhost:4000` when using `npm start`) |
 

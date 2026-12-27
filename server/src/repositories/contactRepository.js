@@ -48,6 +48,8 @@ export const contactRepository = {
   /** The existing source row with this type and URL (the same source is never stored twice for a contact). */
   findSource: (contactId, source_type, source_url, db = getDb()) =>
     db('contact_sources').where({ contact_id: contactId, source_type }).andWhere((w) => (source_url ? w.where({ source_url }) : w.whereNull('source_url'))).orderBy('id').first(),
+  /** The source row with this type, URL and exact evidence text. */
+  findSourceWithEvidence: (contactId, { source_type, source_url, evidence_snippet }, db = getDb()) => db('contact_sources').where({ contact_id: contactId, source_type, source_url, evidence_snippet }).orderBy('id').first(),
   async sources(contactId, db = getDb()) {
     return (await db('contact_sources').where({ contact_id: contactId }).orderBy('id')).map((r) => parseJsonFields(r, ['fields_supported']));
   },

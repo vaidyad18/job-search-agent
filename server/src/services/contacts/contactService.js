@@ -9,6 +9,7 @@ import { classifyLevel, ROLE_LEVELS, isExcludedLevel, levelPriority } from './ro
 import { SOURCE_CONFIDENCE } from './roles.js';
 import { evidence, suppressions, identityKeys } from './evidence.js';
 import { deriveOrigin, fieldTrust, emailObservation, legacyVerificationFor } from './trust.js';
+import { readProfileEvidence } from './profileEvidence.js';
 import { scoringService, measuresOf, relevanceView } from './scoring/scoringService.js';
 import { rankForJob } from './scoring/gating.js';
 import { approvalGate } from './scoring/approvalGate.js';
@@ -305,7 +306,12 @@ export const contactService = {
       if ((cand.confidence ?? 0) > (existing.confidence_score ?? 0)) fill.confidence_score = cand.confidence;
       await contactRepository.update(id, fill, trx);
     }
-    const sourceId = (await contactRepository.findSource(id, source.source_type, source.source_url, trx))?.id ?? (await contactRepository.addSource({ ...source, contact_id: id, match_basis: existing ? basis : 'new' }, trx));
+    // A work-history line that says something new about a known profile is kept as its own source row, so the earlier
+    // evidence stays on record unchanged. Any other source is stored once per URL.
+    const known = readProfileEvidence(source.evidence_snippet)
+      ? await contactRepository.findSourceWithEvidence(id, source, trx)
+      : await contactRepository.findSource(id, source.source_type, source.source_url, trx);
+    const sourceId = known?.id ?? (await contactRepository.addSource({ ...source, contact_id: id, match_basis: existing ? basis : 'new' }, trx));
 
     // Only the fields this source actually showed (its "fields" list); a new contact's name always comes from it.
     const shown = new Set(source.fields_supported.length ? source.fields_supported : Object.keys(values));

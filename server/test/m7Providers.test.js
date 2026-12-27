@@ -361,7 +361,28 @@ describe('per-contact email finding', () => {
     expect(c.fields.email.shown.sources[0]).toMatchObject({ origin: 'data_provider', source_url: 'https://acme.com/team' });
     expect(await usageRow('hunter')).toMatchObject({ used: 1, calls: 1 });
     const audit = JSON.parse((await db()('audit_log').where({ action: 'provider_find_email' }).first()).changes);
-    expect(audit).toEqual({ provider: 'hunter', outcome: 'found', stored_as: 'public_unverified', shown: 'shown', credits: 1 });
+    expect(audit).toEqual({ provider: 'hunter', outcome: 'found', stored_as: 'public_unverified', shown: 'shown', deliverability: 'deliverable', credits: 1 });
+  });
+
+  it('keeps the verification Hunter includes with a found email, so checking again is announced as a repeat', async () => {
+    await consent({ hunter_consent: true });
+    __setHttpTestDoubles({ fetch: fakeProviders({ hunterFind: () => json({ data: { email: 'priya.rao@acme.com', sources: [], verification: { status: 'accept_all' } } }) }) });
+    const { contact } = await makeContact();
+    const res = await findEmail(contact.id);
+    expect(res.body).toMatchObject({ outcome: 'found', stored_as: 'inferred', deliverability: 'risky', contact: { can_email: false } });
+    const row = await db()('contacts').where({ id: contact.id }).first();
+    expect(row).toMatchObject({ email_deliverability: 'risky', email_deliverability_provider: 'hunter', email_status: 'inferred' });
+    expect(row.email_deliverability_checked_at).toBeTruthy();
+    expect(await usageRow('hunter')).toMatchObject({ used: 1, calls: 1 }); // nothing extra for the verification
+    expect((await api.get(`/api/contacts/${contact.id}/check-deliverability?provider=hunter`)).body.result_note).toMatch(/^Already checked on \d{4}-\d\d-\d\d by Hunter\.io: risky\. Checking again may cost credits\./);
+  });
+
+  it('a verification of an address that is only an alternative never touches the shown address', async () => {
+    await consent({ hunter_consent: true });
+    __setHttpTestDoubles({ fetch: fakeProviders({ hunterFind: () => json({ data: { email: 'other@acme.com', sources: [], verification: { status: 'invalid' } } }) }) });
+    const { contact } = await makeContact({ email: 'priya@acme.com', email_status: 'user_confirmed' });
+    expect((await findEmail(contact.id)).body).toMatchObject({ shown: 'alternative', deliverability: null });
+    expect(await db()('contacts').where({ id: contact.id }).first()).toMatchObject({ email: 'priya@acme.com', email_deliverability: 'unknown', email_deliverability_provider: null });
   });
 
   it('a pattern guess is stored as Inferred; "not found" costs nothing', async () => {
@@ -417,6 +438,21 @@ describe('per-contact email finding', () => {
 });
 
 describe('deliverability checks', () => {
+  it('Tomba checks are off unless your plan includes verifications: refused before anything is sent', async () => {
+    await consent({ tomba_consent: true });
+    const net = fakeProviders();
+    __setHttpTestDoubles({ fetch: net });
+    const { contact } = await makeContact({ email: 'priya@acme.com' });
+    const pv = (await api.get(`/api/contacts/${contact.id}/check-deliverability?provider=tomba`)).body;
+    expect(pv).toMatchObject({ available: false, blocked_reason: 'not_in_plan' });
+    expect(pv.message).toMatch(/TOMBA_VERIFICATION=on/);
+    const res = await checkDeliv(contact.id, 'tomba');
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('PROVIDER_ACTION_UNAVAILABLE');
+    expect(net.calls.tomba).toEqual([]);
+    expect((await api.get(`/api/contacts/${contact.id}/find-email?provider=tomba`)).body.available).toBe(true); // finding still works
+  });
+
   it('stores only the deliverability fields; never changes email status, sendability, identity, employment or relevance', async () => {
     await consent({ hunter_consent: true, tomba_consent: true });
     const net = fakeProviders({ hunterVerify: () => json({ data: { status: 'valid', result: 'deliverable' } }) });
@@ -445,6 +481,7 @@ describe('deliverability checks', () => {
     expect(res.body.contact).toMatchObject({ email_status: 'public_unverified', can_email: false });
     expect(await usageRow('hunter')).toMatchObject({ used: 0.5 });
 
+    __setProviderKeysForTest({ tomba_verification: true }); // a paid Tomba plan
     // Tomba "undeliverable" and Hunter "unknown" (no charge) likewise touch only these fields.
     __setHttpTestDoubles({ fetch: fakeProviders({ tombaVerify: () => json({ data: { email: { result: 'undeliverable' } } }), hunterVerify: () => json({ data: { status: 'unknown' } }) }) });
     expect((await checkDeliv(contact.id, 'tomba')).body.outcome).toBe('undeliverable');

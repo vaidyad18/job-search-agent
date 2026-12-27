@@ -5,6 +5,8 @@
 const RULES = [
   // Excluded by default (checked first so "CTO" never becomes an engineering manager)
   ['executive', /\b(ceo|cto|cfo|coo|cio|cpo|chief\b|co-?founder|founder|managing director|president|chairman|chairperson|owner|partner at)\b/],
+  // A recruiter by title, even inside HR ("HR Recruiter", "Team Lead - Recruitment"): checked before HR and tech leads.
+  ['recruiter', /\b(recruiter|recruitment|sourcer)\b/],
   ['hr', /\b(hr|human resources?|people (ops|operations|partner|team)|hrbp|hr business partner|payroll|employee experience)\b/],
   ['sales_marketing', /\b(sales|marketing|account executive|account manager|business development|bdr|sdr|growth|seo|brand|customer success|partnerships?)\b/],
   // Recruiting (allowed)
@@ -14,7 +16,7 @@ const RULES = [
   ['hiring_manager', /\bhiring manager\b/],
   ['engineering_director', /\b(director|vp|vice president|head)\b.*\b(engineering|technology|software|platform)\b|\b(engineering|technology) director\b/],
   ['engineering_manager', /\b(engineering|development|software|technology|tech|dev|platform|backend|frontend|mobile|qa|data) manager\b|\bmanager,? (engineering|software|development)\b|\bem\b/],
-  ['tech_lead', /\b(tech(nical)? lead|team lead|engineering lead|lead (software |backend |frontend |full[- ]?stack )?(engineer|developer)|staff (software )?engineer|principal (software )?engineer|architect)\b/],
+  ['tech_lead', /\b(tech(nical)? lead|team lead|engineering lead(er)?|lead (software |backend |frontend |full[- ]?stack |data |mobile |platform |devops )?(engineer|developer)|staff (software )?engineer|principal (software )?engineer|architect)\b/],
   // Priority 2
   ['senior_engineer', /\b(senior|sr\.?) (software |backend |frontend |full[- ]?stack |mobile |data |platform |devops |site reliability |ml |machine learning )?(engineer|developer|sde)\b|\b(sde|swe|software engineer)[- ]?(iii|3)\b/],
   ['engineer_ii', /\b(sde|swe|software (development )?engineer|engineer|developer)[- ]?(ii|2)\b|\bsoftware development engineer ii\b/],

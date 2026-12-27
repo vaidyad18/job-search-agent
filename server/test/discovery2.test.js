@@ -4,13 +4,14 @@ import { __setHttpTestDoubles } from '../src/utils/http.js';
 import { __setSearchConfigured } from '../src/integrations/search/index.js';
 import { getAiProvider } from '../src/ai/index.js';
 import { classifyLevel, isExcludedLevel } from '../src/services/contacts/roles.js';
-import { parseLinkedInResult } from '../src/services/discovery/sources/linkedinSearch.js';
+import { assessProfile } from '../src/services/discovery/sources/linkedinSearch.js';
 import { articleAuthors } from '../src/services/discovery/sources/blog.js';
 import { publicEmailStatus } from '../src/services/discovery/email.js';
+import { withHistory, nowAt } from './profileHelpers.js';
 
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const html = (b) => new Response(b, { headers: { 'content-type': 'text/html' } });
-const li = (title, slug, snippet = '') => ({ title, link: `https://www.linkedin.com/in/${slug}`, snippet });
+const li = (title, slug, snippet = '') => withHistory({ title, link: `https://www.linkedin.com/in/${slug}`, snippet });
 
 /** Fake network. `serp(query)` returns organic results; `routes` map URL → Response factory. */
 function fakeNet({ serp = () => [], routes = {}, serperStatus = 200 } = {}) {
@@ -134,11 +135,13 @@ describe('LinkedIn profiles via search', () => {
     expect((await api.get('/api/discovery/sources')).body.sources.find((s) => s.type === 'linkedin_search').available).toBe(false);
   });
 
-  it('parser rejects non-profile URLs, invalid names and other companies', () => {
+  it('rejects non-profile URLs, invalid names, other companies and a title without a work history', () => {
     const co = { name: 'Acme' };
-    expect(parseLinkedInResult({ title: 'Acme | LinkedIn', url: 'https://linkedin.com/company/acme', snippet: '' }, co)).toBeNull();
-    expect(parseLinkedInResult({ title: 'Jane Doe - SWE - Initech | LinkedIn', url: 'https://linkedin.com/in/jd', snippet: '' }, co)).toBeNull();
-    expect(parseLinkedInResult({ title: 'Jane Doe - Software Engineer at Acme | LinkedIn', url: 'https://in.linkedin.com/in/jd?trk=x', snippet: '' }, co)).toMatchObject({ full_name: 'Jane Doe', designation: 'Software Engineer', linkedin_url: 'https://in.linkedin.com/in/jd' });
+    const assess = (title, url, snippet = '') => assessProfile({ title, url, snippet }, co);
+    expect(assess('Acme | LinkedIn', 'https://linkedin.com/company/acme')).toBeNull();
+    expect(assess('Jane Doe - SWE - Initech | LinkedIn', 'https://linkedin.com/in/jd', nowAt('Jane Doe', 'SWE', 'Initech')).reason).toBe('other_company');
+    expect(assess('Jane Doe - Software Engineer at Acme | LinkedIn', 'https://in.linkedin.com/in/jd').reason).toBe('no_history');
+    expect(assess('Jane Doe - Software Engineer at Acme | LinkedIn', 'https://in.linkedin.com/in/jd?trk=x', nowAt('Jane Doe', 'Software Engineer')).candidate).toMatchObject({ full_name: 'Jane Doe', designation: 'Software Engineer', linkedin_url: 'https://in.linkedin.com/in/jd' });
   });
 });
 
